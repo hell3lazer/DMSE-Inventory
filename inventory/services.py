@@ -235,24 +235,3 @@ def dispose_container(*, container_id: int, actor, note: str = '') -> Container:
         note=note or 'Container disposed',
     )
     return container
-
-
-@transaction.atomic
-def rotate_container_qr(*, container_id: int, actor, reason: str = '') -> Container:
-    container = Container.objects.select_for_update().get(pk=container_id)
-    container.qr_token = generate_qr_token()
-    container.qr_version += 1
-    container.qr_voided_at = timezone.now()
-    container.save(update_fields=['qr_token', 'qr_version', 'qr_voided_at', 'updated_at'])
-    LedgerEntry.objects.create(
-        container=container,
-        entry_type=LedgerEntry.ENTRY_ADJUST,
-        delta_quantity=Decimal('0'),
-        before_quantity=container.current_quantity,
-        after_quantity=container.current_quantity,
-        unit=container.unit,
-        actor=actor,
-        source_reference=f'qr_rotate:v{container.qr_version}',
-        note=reason or f'QR token rotated to v{container.qr_version}',
-    )
-    return container

@@ -167,9 +167,13 @@ def test_sysadmin_super_role_and_lab_attendant_dashboard(auth_env):
     }, format='json')
     assert item_resp.status_code == 201
 
-    # SysAdmin can rotate QR (previously Chemist-only)
-    rot_resp = sa_client.post(f"/api/containers/{auth_env['container'].id}/rotate-qr/", {'reason': 'Audit test'})
-    assert rot_resp.status_code == 200
+    # SysAdmin can edit container metadata while preserving container_code & QR
+    orig_code = auth_env['container'].container_code
+    orig_qr = auth_env['container'].qr_token
+    upd_resp = sa_client.patch(f"/api/containers/{auth_env['container'].id}/", {'notes': 'SysAdmin edited note'})
+    assert upd_resp.status_code == 200
+    assert upd_resp.data['container_code'] == orig_code
+    assert upd_resp.data['qr_token'] == orig_qr
 
     # Student submits controlled usage log; SysAdmin can confirm it
     st_client = APIClient()

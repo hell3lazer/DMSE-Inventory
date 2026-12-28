@@ -7,6 +7,7 @@ from django.utils import timezone
 from labs.models import Lab, Location
 from usage.models import ContainerCheckout, UsageLog
 from .importer import TEMPLATE_HEADERS
+from .labels import build_qr_url
 from .models import Container, Item, LedgerEntry
 
 
@@ -19,12 +20,13 @@ def _fmt_decimal(val) -> str:
     return s or '0'
 
 
-def build_roundtrip_rows(containers, *, quantity_mode: str = 'current') -> list[dict]:
+def build_roundtrip_rows(containers, *, quantity_mode: str = 'current', request=None) -> list[dict]:
     rows = []
     for c in containers:
         prof = getattr(c.item, 'chemical_profile', None)
         qty = c.initial_quantity if quantity_mode == 'initial' else c.current_quantity
         rows.append({
+            'id': c.id,
             'lab_code': c.lab.code,
             'location_code': c.location.code if c.location else '',
             'item_name': c.item.name,
@@ -46,6 +48,7 @@ def build_roundtrip_rows(containers, *, quantity_mode: str = 'current') -> list[
             'received_date': c.received_date.isoformat() if c.received_date else '',
             'expiry_date': c.expiry_date.isoformat() if c.expiry_date else '',
             'notes': c.notes,
+            'qr_url': build_qr_url(c, request=request),
         })
     return rows
 

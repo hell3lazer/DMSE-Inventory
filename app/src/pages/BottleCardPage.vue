@@ -354,7 +354,7 @@
       </div>
     </div>
 
-    <QrPreviewDialog v-model="qrDialog" :container="bottle" @rotated="onQrRotated" />
+    <QrPreviewDialog v-model="qrDialog" :container="bottle" />
   </q-page>
 </template>
 
@@ -532,11 +532,6 @@ async function submitReturn() {
   } finally {
     returning.value = false
   }
-}
-
-function onQrRotated(updated) {
-  router.replace(`/q/${updated.qr_token}`)
-  bottle.value = updated
 }
 
 onMounted(loadBottle)

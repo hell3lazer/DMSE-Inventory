@@ -4,25 +4,18 @@
       <div>
         <div class="text-h5 dmse-section-heading">Import & Export Hub</div>
         <div class="text-caption q-mt-xs" style="color: var(--muted)">
-          Manage separate module sheets or combined multi-sheet Excel backups across inventory, labs, storage, equipment, users, and audit records.
+          Merge by ID/Code, overwrite matched rows, export live data in exact import template format, and round-trip QR URLs cleanly.
         </div>
       </div>
     </div>
 
-    <q-tabs
-      v-model="modeTab"
-      dense
-      align="left"
-      active-color="accent"
-      indicator-color="accent"
-      class="q-mb-md"
-    >
+    <q-tabs v-model="modeTab" dense align="left" active-color="accent" indicator-color="accent" class="q-mb-md" no-caps>
       <q-tab name="single" icon="description" label="Single Module" />
       <q-tab name="combined" icon="folder_zip" label="Combined Workbook" />
     </q-tabs>
 
-    <!-- TAB 1: SINGLE MODULE -->
     <q-tab-panels v-model="modeTab" animated class="bg-transparent">
+      <!-- TAB 1: SINGLE MODULE -->
       <q-tab-panel name="single" class="q-pa-none">
         <div class="row q-col-gutter-md">
           <div class="col-12 col-lg-7">
@@ -59,13 +52,14 @@
                 <div class="row items-center justify-between q-mb-sm">
                   <div class="text-subtitle2 text-weight-bold">Import {{ selectedEntity.label }}</div>
                   <div class="q-gutter-xs">
-                    <q-btn outline size="sm" color="primary" icon="download" label=".xlsx Template" @click="downloadTemplate(selectedEntityKey, 'xlsx')" />
-                    <q-btn outline size="sm" color="secondary" icon="download" label=".csv Template" @click="downloadTemplate(selectedEntityKey, 'csv')" />
+                    <q-btn outline size="sm" color="primary" icon="download" label="Blank .xlsx Template" @click="downloadTemplate(selectedEntityKey, 'xlsx')" />
+                    <q-btn outline size="sm" color="secondary" icon="download" label="Blank .csv Template" @click="downloadTemplate(selectedEntityKey, 'csv')" />
                   </div>
                 </div>
 
                 <div class="text-caption q-mb-sm" style="color: var(--muted)">
-                  Columns: <code>{{ (selectedEntity.headers || []).join(', ') }}</code>
+                  Columns: <code>{{ (selectedEntity.headers || []).join(', ') }}</code><br />
+                  Blank <code>sku</code> / <code>container_code</code> auto-generate automatically and are preserved across updates.
                 </div>
 
                 <div class="q-gutter-md">
@@ -87,12 +81,19 @@
                     map-options
                     outlined
                     dense
-                    label="Duplicate Record Handling"
+                    label="Import Mode (Matched IDs / Codes)"
+                  />
+
+                  <q-checkbox
+                    v-if="auth.isSysAdmin && existingMode === 'overwrite'"
+                    v-model="replaceMissing"
+                    color="negative"
+                    label="Replace Entire Table (remove/retire records missing from uploaded file)"
                   />
 
                   <div class="row q-gutter-sm">
                     <q-btn color="secondary" label="Dry-Run Preview" :disable="!singleFile" :loading="loadingImport" @click="runImport(selectedEntityKey, singleFile, true)" />
-                    <q-btn class="dmse-gradient-btn" label="Import Now" :disable="!singleFile" :loading="loadingImport" @click="runImport(selectedEntityKey, singleFile, false)" />
+                    <q-btn class="dmse-gradient-btn" label="Import Now" :disable="!singleFile" :loading="loadingImport" @click="confirmAndImport(selectedEntityKey, singleFile)" />
                   </div>
                 </div>
               </template>
@@ -149,12 +150,31 @@
 
                 <div class="column q-gutter-sm">
                   <q-btn
+                    v-if="selectedEntity && !selectedEntity.audit_only"
+                    class="dmse-gradient-btn"
+                    icon="sync"
+                    label="Export Current Data in Import Template Format (.xlsx)"
+                    :disable="!selectedEntity?.can_export"
+                    :loading="loadingExport"
+                    @click="downloadExport(selectedEntityKey, 'xlsx', true)"
+                  />
+                  <q-btn
+                    v-if="selectedEntity && !selectedEntity.audit_only"
+                    outline
+                    color="accent"
+                    icon="description"
+                    label="Export Current Data in Template Format (.csv)"
+                    :disable="!selectedEntity?.can_export"
+                    :loading="loadingExport"
+                    @click="downloadExport(selectedEntityKey, 'csv', true)"
+                  />
+                  <q-btn
                     color="primary"
                     icon="table_view"
                     label="Export .xlsx"
                     :disable="!selectedEntity?.can_export"
                     :loading="loadingExport"
-                    @click="downloadExport(selectedEntityKey, 'xlsx')"
+                    @click="downloadExport(selectedEntityKey, 'xlsx', false)"
                   />
                   <q-btn
                     outline
@@ -163,7 +183,7 @@
                     label="Export .csv"
                     :disable="!selectedEntity?.can_export"
                     :loading="loadingExport"
-                    @click="downloadExport(selectedEntityKey, 'csv')"
+                    @click="downloadExport(selectedEntityKey, 'csv', false)"
                   />
                 </div>
               </div>
@@ -206,12 +226,19 @@
                   map-options
                   outlined
                   dense
-                  label="Duplicate Record Handling"
+                  label="Import Mode (Matched IDs / Codes)"
+                />
+
+                <q-checkbox
+                  v-if="auth.isSysAdmin && existingMode === 'overwrite'"
+                  v-model="replaceMissing"
+                  color="negative"
+                  label="Replace Entire Table for included sheets (remove/retire missing records)"
                 />
 
                 <div class="row q-gutter-sm">
                   <q-btn color="secondary" label="Dry-Run All Sheets" :disable="!combinedFile" :loading="loadingImport" @click="runImport('all', combinedFile, true)" />
-                  <q-btn class="dmse-gradient-btn" label="Import All Sheets" :disable="!combinedFile" :loading="loadingImport" @click="runImport('all', combinedFile, false)" />
+                  <q-btn class="dmse-gradient-btn" label="Import All Sheets" :disable="!combinedFile" :loading="loadingImport" @click="confirmAndImport('all', combinedFile)" />
                 </div>
               </div>
             </q-card>
@@ -221,7 +248,7 @@
             <q-card class="dmse-card q-pa-md">
               <div class="text-subtitle1 text-weight-bold q-mb-sm">Export Combined Workbook (.xlsx)</div>
               <div class="text-caption q-mb-sm" style="color: var(--muted)">
-                Select specific modules to include or leave all checked for a full backup.
+                Select specific modules to include or export all importable data in exact 1:1 import template format.
               </div>
 
               <div class="row q-gutter-xs q-mb-sm">
@@ -230,7 +257,7 @@
                 <q-btn flat dense size="sm" color="grey-7" label="Clear" @click="selectedExportKeys = []" />
               </div>
 
-              <q-list dense bordered class="rounded-borders q-mb-md" style="max-height: 260px; overflow-y: auto">
+              <q-list dense bordered class="rounded-borders q-mb-md" style="max-height: 240px; overflow-y: auto">
                 <q-item v-for="ent in exportableEntities" :key="ent.key" tag="label" v-ripple>
                   <q-item-section avatar>
                     <q-checkbox v-model="selectedExportKeys" :val="ent.key" dense />
@@ -253,18 +280,27 @@
                 outlined
                 dense
                 label="Filter by Lab (optional)"
-                class="q-mb-md"
+                class="q-mb-sm"
               />
 
-              <q-btn
-                color="primary"
-                icon="backup"
-                class="full-width"
-                :label="`Download Workbook (${selectedExportKeys.length} sheets)`"
-                :disable="selectedExportKeys.length === 0"
-                :loading="loadingExport"
-                @click="downloadExport(selectedExportKeys.join(','), 'xlsx')"
-              />
+              <div class="column q-gutter-sm">
+                <q-btn
+                  class="dmse-gradient-btn full-width"
+                  icon="sync"
+                  label="Export All Data in Import Template Format (.xlsx)"
+                  :loading="loadingExport"
+                  @click="downloadExport('all', 'xlsx', true)"
+                />
+                <q-btn
+                  color="primary"
+                  icon="backup"
+                  class="full-width"
+                  :label="`Download Selected Workbook (${selectedExportKeys.length} sheets)`"
+                  :disable="selectedExportKeys.length === 0"
+                  :loading="loadingExport"
+                  @click="downloadExport(selectedExportKeys.join(','), 'xlsx', false)"
+                />
+              </div>
             </q-card>
           </div>
         </div>
@@ -293,20 +329,29 @@
     <!-- Import Results Card -->
     <q-card v-if="result" class="dmse-card q-mt-md">
       <q-card-section>
-        <div class="text-subtitle1 text-weight-bold q-mb-sm">
-          {{ result.dry_run ? 'Dry-Run Preview' : 'Import Summary' }} —
-          Created: {{ result.imported_count || 0 }} |
-          Updated: {{ result.updated_count || 0 }} |
-          Skipped: {{ result.skipped_count || 0 }} |
-          Errors: {{ result.error_count || 0 }}
+        <div class="row items-center justify-between q-mb-sm">
+          <div class="text-subtitle1 text-weight-bold">
+            {{ result.dry_run ? 'Dry-Run Preview' : 'Import Summary' }} —
+            Created: {{ result.imported_count || 0 }} |
+            Updated: {{ result.updated_count || 0 }} |
+            Skipped: {{ result.skipped_count || 0 }} |
+            Removed/Retired: {{ result.removed_count || 0 }} |
+            Errors: {{ result.error_count || 0 }}
+          </div>
+          <VisualizerSortBar
+            v-if="result.mode === 'combined' && result.sheets?.length"
+            :options="sheetSortOpts"
+            v-model:sort-by="sheetPag.sortBy"
+            v-model:descending="sheetPag.descending"
+          />
         </div>
 
-        <!-- Combined Sheet Summary -->
         <template v-if="result.mode === 'combined' && result.sheets">
           <q-table
             :rows="result.sheets"
             :columns="sheetColumns"
             row-key="entity"
+            v-model:pagination="sheetPag"
             flat
             dense
             class="dmse-table q-mb-md"
@@ -321,14 +366,12 @@
           </template>
         </template>
 
-        <!-- Single Entity Errors & Preview -->
         <template v-else>
           <div v-if="result.errors?.length" class="q-mb-sm">
             <q-banner v-for="(e, idx) in result.errors" :key="idx" class="bg-red-1 text-negative q-mb-xs rounded-borders" dense>
               Row {{ e.row }}: {{ e.error }}
             </q-banner>
           </div>
-
           <q-table
             v-if="result.preview?.length"
             :rows="result.preview"
@@ -348,7 +391,10 @@
 import { computed, onMounted, ref } from 'vue'
 import { useQuasar } from 'quasar'
 import api, { extractErrorMessage } from '../services/api'
+import { useAuthStore } from '../stores/auth'
+import VisualizerSortBar from '../components/VisualizerSortBar.vue'
 
+const auth = useAuthStore()
 const $q = useQuasar()
 
 const modeTab = ref('single')
@@ -358,7 +404,8 @@ const selectedExportKeys = ref([])
 
 const singleFile = ref(null)
 const combinedFile = ref(null)
-const existingMode = ref('skip')
+const existingMode = ref('merge')
+const replaceMissing = ref(false)
 const loadingImport = ref(false)
 const result = ref(null)
 const createdCredentials = ref([])
@@ -370,18 +417,27 @@ const quantityMode = ref('current')
 const loadingExport = ref(false)
 
 const existingModeOptions = [
-  { label: 'Skip existing records (safe round-trip)', value: 'skip' },
-  { label: 'Update existing records', value: 'update' },
+  { label: 'Merge by ID / Code (update non-blank cells only; keep QR & codes)', value: 'merge' },
+  { label: 'Overwrite matched records (replace all editable fields; keep QR & codes)', value: 'overwrite' },
+  { label: 'Skip existing records (insert new rows only)', value: 'skip' },
   { label: 'Error if record already exists', value: 'error' }
 ]
 
+const sheetPag = ref({ sortBy: 'sheet', descending: false, rowsPerPage: 20 })
+const sheetSortOpts = [
+  { label: 'Sheet', value: 'sheet' },
+  { label: 'Created', value: 'imported_count' },
+  { label: 'Updated', value: 'updated_count' },
+  { label: 'Errors', value: 'error_count' }
+]
 const sheetColumns = [
-  { name: 'sheet', label: 'Sheet', field: 'sheet', align: 'left' },
-  { name: 'valid_count', label: 'Valid', field: 'valid_count', align: 'right' },
-  { name: 'imported_count', label: 'Created', field: 'imported_count', align: 'right' },
-  { name: 'updated_count', label: 'Updated', field: 'updated_count', align: 'right' },
-  { name: 'skipped_count', label: 'Skipped', field: 'skipped_count', align: 'right' },
-  { name: 'error_count', label: 'Errors', field: 'error_count', align: 'right' }
+  { name: 'sheet', label: 'Sheet', field: 'sheet', align: 'left', sortable: true },
+  { name: 'valid_count', label: 'Valid', field: 'valid_count', align: 'right', sortable: true },
+  { name: 'imported_count', label: 'Created', field: 'imported_count', align: 'right', sortable: true },
+  { name: 'updated_count', label: 'Updated', field: 'updated_count', align: 'right', sortable: true },
+  { name: 'skipped_count', label: 'Skipped', field: 'skipped_count', align: 'right', sortable: true },
+  { name: 'removed_count', label: 'Removed/Retired', field: (r) => r.removed_count || 0, align: 'right', sortable: true },
+  { name: 'error_count', label: 'Errors', field: 'error_count', align: 'right', sortable: true }
 ]
 
 const entityOptions = computed(() => entities.value)
@@ -391,8 +447,7 @@ const selectedEntity = computed(() => entities.value.find((e) => e.key === selec
 const dynamicPreviewColumns = computed(() => {
   const rows = result.value?.preview || []
   if (!rows.length) return []
-  const keys = Object.keys(rows[0]).slice(0, 8)
-  return keys.map((k) => ({
+  return Object.keys(rows[0]).slice(0, 9).map((k) => ({
     name: k,
     label: k.replace(/_/g, ' '),
     field: (r) => {
@@ -401,7 +456,8 @@ const dynamicPreviewColumns = computed(() => {
       if (typeof v === 'object') return JSON.stringify(v)
       return String(v)
     },
-    align: 'left'
+    align: 'left',
+    sortable: true
   }))
 })
 
@@ -409,37 +465,43 @@ function clearResults() {
   result.value = null
   createdCredentials.value = []
 }
-
 function selectAllExportEntities() {
   selectedExportKeys.value = exportableEntities.value.map((e) => e.key)
 }
-
 function selectImportableOnly() {
   selectedExportKeys.value = exportableEntities.value.filter((e) => !e.audit_only).map((e) => e.key)
 }
-
 function triggerBlobDownload(data, fallbackName, headers = {}) {
   const disp = headers['content-disposition'] || ''
   const m = disp.match(/filename="?([^"]+)"?/)
-  const filename = m ? m[1] : fallbackName
   const url = URL.createObjectURL(new Blob([data]))
   const a = document.createElement('a')
   a.href = url
-  a.download = filename
+  a.download = m ? m[1] : fallbackName
   a.click()
   URL.revokeObjectURL(url)
 }
 
 async function downloadTemplate(entityKey, fmt) {
   try {
-    const resp = await api.get('/data-exchange/template/', {
-      params: { entity: entityKey, output: fmt },
-      responseType: 'blob'
-    })
+    const resp = await api.get('/data-exchange/template/', { params: { entity: entityKey, output: fmt }, responseType: 'blob' })
     triggerBlobDownload(resp.data, `dmse_${entityKey}_template.${fmt}`, resp.headers)
   } catch (err) {
     $q.notify({ type: 'negative', message: extractErrorMessage(err, 'Failed to download template') })
   }
+}
+
+function confirmAndImport(entityKey, fileObj) {
+  if (replaceMissing.value && existingMode.value === 'overwrite') {
+    $q.dialog({
+      title: 'Confirm Replace Entire Table',
+      message: 'Records not present in your uploaded file will be deleted (or retired if protected by audit history). Continue?',
+      cancel: true,
+      ok: { label: 'Replace & Import', color: 'negative' }
+    }).onOk(() => runImport(entityKey, fileObj, false))
+    return
+  }
+  runImport(entityKey, fileObj, false)
 }
 
 async function runImport(entityKey, fileObj, dryRun) {
@@ -448,8 +510,9 @@ async function runImport(entityKey, fileObj, dryRun) {
   try {
     const fd = new FormData()
     fd.append('file', fileObj)
+    const rm = replaceMissing.value && existingMode.value === 'overwrite'
     const { data } = await api.post(
-      `/data-exchange/import/?entity=${entityKey}&dry_run=${dryRun}&existing_mode=${existingMode.value}`,
+      `/data-exchange/import/?entity=${entityKey}&dry_run=${dryRun}&existing_mode=${existingMode.value}&replace_missing=${rm}`,
       fd,
       { headers: { 'Content-Type': 'multipart/form-data' } }
     )
@@ -458,13 +521,10 @@ async function runImport(entityKey, fileObj, dryRun) {
     if (!dryRun && !data.error_count) {
       $q.notify({
         type: 'positive',
-        message: `Import complete: ${data.imported_count || 0} created, ${data.updated_count || 0} updated, ${data.skipped_count || 0} skipped.`
+        message: `Import complete: ${data.imported_count || 0} created, ${data.updated_count || 0} updated, ${data.removed_count || 0} removed/retired.`
       })
     } else if (data.error_count) {
-      $q.notify({
-        type: 'warning',
-        message: `${data.error_count} error(s) found. No changes were committed.`
-      })
+      $q.notify({ type: 'warning', message: `${data.error_count} error(s) found. No changes were committed.` })
     }
   } catch (err) {
     $q.notify({ type: 'negative', message: extractErrorMessage(err, 'Import failed') })
@@ -473,13 +533,14 @@ async function runImport(entityKey, fileObj, dryRun) {
   }
 }
 
-async function downloadExport(entitiesParam, output) {
+async function downloadExport(entitiesParam, output, templateFormat = false) {
   loadingExport.value = true
   try {
     const resp = await api.get('/data-exchange/export/', {
       params: {
         entities: entitiesParam,
         output,
+        template_format: templateFormat ? 'true' : 'false',
         lab: exportLab.value || undefined,
         status: exportStatus.value || undefined,
         quantity_mode: quantityMode.value
@@ -511,10 +572,7 @@ async function downloadSlipsPdf() {
 
 onMounted(async () => {
   try {
-    const [eRes, lRes] = await Promise.all([
-      api.get('/data-exchange/entities/'),
-      api.get('/labs/')
-    ])
+    const [eRes, lRes] = await Promise.all([api.get('/data-exchange/entities/'), api.get('/labs/')])
     entities.value = eRes.data.entities || []
     if (entities.value.length && !entities.value.some((e) => e.key === selectedEntityKey.value)) {
       selectedEntityKey.value = entities.value[0].key

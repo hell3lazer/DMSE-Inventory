@@ -228,6 +228,7 @@ class Container(models.Model):
     qr_token = models.CharField(max_length=64, unique=True, default=generate_qr_token, db_index=True)
     qr_version = models.PositiveIntegerField(default=1)
     qr_voided_at = models.DateTimeField(null=True, blank=True)
+    custom_qr_url = models.CharField(max_length=500, blank=True, default='')
 
     item = models.ForeignKey(Item, on_delete=models.PROTECT, related_name='containers')
     lab = models.ForeignKey('labs.Lab', on_delete=models.PROTECT, related_name='containers')
@@ -278,14 +279,27 @@ class Container(models.Model):
             raise ValidationError('Container quantity cannot be negative.')
 
     def save(self, *args, **kwargs):
-        if not self.qr_token:
-            self.qr_token = generate_qr_token()
+        is_new = self.pk is None
         if not self.container_code:
             prefix = 'DMSE-CH' if self.item.item_type == Item.TYPE_CHEMICAL else 'DMSE-LB'
+            if not self.qr_token:
+                self.qr_token = generate_qr_token()
             super().save(*args, **kwargs)
-            self.container_code = f'{prefix}-{self.pk:06d}'
-            Container.objects.filter(pk=self.pk).update(container_code=self.container_code)
+            code = f'{prefix}-{self.pk:06d}'
+            self.container_code = code
+            # Bind QR token to container_code for clean, permanent /q/<container_code> URLs
+            if not Container.objects.filter(qr_token=code).exclude(pk=self.pk).exists():
+                self.qr_token = code
+            Container.objects.filter(pk=self.pk).update(container_code=self.container_code, qr_token=self.qr_token)
             return
+        if is_new and not Container.objects.filter(qr_token=self.container_code).exists():
+            self.qr_token = self.container_code
+        elif not self.qr_token:
+            self.qr_token = (
+                self.container_code
+                if not Container.objects.filter(qr_token=self.container_code).exclude(pk=self.pk).exists()
+                else generate_qr_token()
+            )
         super().save(*args, **kwargs)
 
     @property

@@ -23,6 +23,7 @@
           ]"
           @update:model-value="loadCheckouts"
         />
+        <VisualizerSortBar :options="sortOptions" v-model:sort-by="pagination.sortBy" v-model:descending="pagination.descending" />
         <q-btn color="primary" icon="qr_code_scanner" label="Scan to Remove / Return" to="/scan" />
       </div>
     </div>
@@ -32,6 +33,7 @@
       :columns="columns"
       row-key="id"
       :loading="loading"
+      v-model:pagination="pagination"
       :grid="$q.screen.lt.md"
       flat
       class="dmse-table"
@@ -101,6 +103,7 @@ import { onMounted, ref } from 'vue'
 import { useQuasar } from 'quasar'
 import api, { extractErrorMessage } from '../services/api'
 import { useAuthStore } from '../stores/auth'
+import VisualizerSortBar from '../components/VisualizerSortBar.vue'
 
 const auth = useAuthStore()
 const $q = useQuasar()
@@ -108,6 +111,14 @@ const $q = useQuasar()
 const rows = ref([])
 const loading = ref(false)
 const filterMode = ref('checked_out')
+const pagination = ref({ sortBy: 'expected_return_at', descending: false, rowsPerPage: 20 })
+const sortOptions = [
+  { label: 'Expected Return', value: 'expected_return_at' },
+  { label: 'Bottle', value: 'container_code' },
+  { label: 'Home Lab', value: 'home_lab_code' },
+  { label: 'Holder', value: 'user' },
+  { label: 'Scope', value: 'scope' }
+]
 
 const returnDialog = ref(false)
 const activeRow = ref(null)
@@ -116,12 +127,12 @@ const returnUnit = ref('mL')
 const returnNotes = ref('')
 
 const columns = [
-  { name: 'container_code', label: 'Bottle', field: 'container_code', align: 'left' },
-  { name: 'home_lab_code', label: 'Home Lab', field: 'home_lab_code', align: 'left' },
-  { name: 'user', label: 'Holder', field: (r) => `${r.user_full_name} (${r.username})`, align: 'left' },
-  { name: 'scope', label: 'Scope', align: 'left' },
-  { name: 'whereabouts', label: 'Destination & Keeping Spot', align: 'left' },
-  { name: 'expected_return_at', label: 'Expected Return', field: (r) => (r.expected_return_at || '').slice(0, 16).replace('T', ' '), align: 'left' },
+  { name: 'container_code', label: 'Bottle', field: 'container_code', align: 'left', sortable: true },
+  { name: 'home_lab_code', label: 'Home Lab', field: 'home_lab_code', align: 'left', sortable: true },
+  { name: 'user', label: 'Holder', field: (r) => `${r.user_full_name} (${r.username})`, align: 'left', sortable: true },
+  { name: 'scope', label: 'Scope', field: 'removal_scope', align: 'left', sortable: true },
+  { name: 'whereabouts', label: 'Destination & Keeping Spot', field: 'destination_room', align: 'left', sortable: true },
+  { name: 'expected_return_at', label: 'Expected Return', field: (r) => (r.expected_return_at || '').slice(0, 16).replace('T', ' '), align: 'left', sortable: true },
   { name: 'actions', label: 'Actions', align: 'center' }
 ]
 

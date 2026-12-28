@@ -72,7 +72,7 @@
           <q-tab name="issues" label="Locked / Inactive" />
         </q-tabs>
       </div>
-      <div class="col-12 col-md-4">
+      <div class="col-12 col-md-auto row q-gutter-sm items-center">
         <q-input
           v-model="searchQuery"
           outlined
@@ -80,9 +80,11 @@
           clearable
           debounce="250"
           placeholder="Search username, name, email, ID..."
+          style="min-width: 240px"
         >
           <template v-slot:prepend><q-icon name="search" /></template>
         </q-input>
+        <VisualizerSortBar :options="userSortOpts" v-model:sort-by="userPag.sortBy" v-model:descending="userPag.descending" />
       </div>
     </div>
 
@@ -93,7 +95,7 @@
       row-key="id"
       :loading="loading"
       :grid="$q.screen.lt.md"
-      :pagination="{ rowsPerPage: 25 }"
+      v-model:pagination="userPag"
       flat
       class="dmse-table"
     >
@@ -629,9 +631,18 @@ import { computed, onMounted, ref } from 'vue'
 import { useQuasar } from 'quasar'
 import api, { extractErrorMessage } from '../services/api'
 import { useAuthStore } from '../stores/auth'
+import VisualizerSortBar from '../components/VisualizerSortBar.vue'
 
 const auth = useAuthStore()
 const $q = useQuasar()
+
+const userPag = ref({ sortBy: 'username', descending: false, rowsPerPage: 25 })
+const userSortOpts = [
+  { label: 'Username', value: 'username' },
+  { label: 'Name', value: 'full_name' },
+  { label: 'ID', value: 'student_or_staff_id' },
+  { label: 'Email', value: 'email' }
+]
 
 const users = ref([])
 const labs = ref([])

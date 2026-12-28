@@ -1,5 +1,6 @@
+from django.db.models import ProtectedError
 from rest_framework import permissions, viewsets
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from accounts.permissions import (
     IsSysAdmin,
@@ -37,6 +38,17 @@ class CanManageLocationPermission(permissions.BasePermission):
         return request.user.can_manage_lab_locations(obj.lab_id)
 
 
+def _safe_delete(instance, label: str):
+    try:
+        instance.delete()
+    except ProtectedError as exc:
+        count = len(exc.protected_objects)
+        raise ValidationError(
+            f'Cannot delete {label} because {count} dependent record(s) still reference it. '
+            'Reassign, merge, or deactivate it instead.'
+        )
+
+
 class LabViewSet(viewsets.ModelViewSet):
     allow_guest_read = True
     queryset = Lab.objects.all()
@@ -48,6 +60,9 @@ class LabViewSet(viewsets.ModelViewSet):
         if self.request.method in permissions.SAFE_METHODS:
             return [permissions.IsAuthenticated(), PasswordChangeNotRequired(), RejectGuestUnlessAllowedRead()]
         return [permissions.IsAuthenticated(), PasswordChangeNotRequired(), RejectGuestUnlessAllowedRead(), IsSysAdmin()]
+
+    def perform_destroy(self, instance):
+        _safe_delete(instance, f'lab "{instance.code}"')
 
 
 class CabinetTypeViewSet(viewsets.ModelViewSet):
@@ -61,6 +76,9 @@ class CabinetTypeViewSet(viewsets.ModelViewSet):
         if self.request.method in permissions.SAFE_METHODS:
             return [permissions.IsAuthenticated(), PasswordChangeNotRequired(), RejectGuestUnlessAllowedRead()]
         return [permissions.IsAuthenticated(), PasswordChangeNotRequired(), RejectGuestUnlessAllowedRead(), IsSysAdminOrChemist()]
+
+    def perform_destroy(self, instance):
+        _safe_delete(instance, f'cabinet type "{instance.name}"')
 
 
 class LocationViewSet(viewsets.ModelViewSet):
@@ -81,3 +99,8 @@ class LocationViewSet(viewsets.ModelViewSet):
         if not self.request.user.can_manage_lab_locations(new_lab.id):
             raise PermissionDenied('You cannot move or edit locations in a lab you do not manage.')
         serializer.save()
+
+    def perform_destroy(self, instance):
+        if not self.request.user.can_manage_lab_locations(instance.lab_id):
+            raise PermissionDenied('You cannot delete locations in a lab you do not manage.')
+        _safe_delete(instance, f'location "{instance.code}"')

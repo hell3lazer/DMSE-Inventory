@@ -215,15 +215,12 @@ def test_qr_labels_pdf_svg_permissions_and_rotate(env):
     assert pdf_resp['Content-Type'] == 'application/pdf'
     assert pdf_resp.content.startswith(b'%PDF')
 
-    # TO cannot rotate/void QR; Chemist & Sys Admin can
-    assert to_c.post(f'/api/containers/{cid}/rotate-qr/', {'reason': 'Test'}, format='json').status_code == 403
-    rot = chem_c.post(f'/api/containers/{cid}/rotate-qr/', {'reason': 'Damaged label'}, format='json')
-    assert rot.status_code == 200
-    new_token = rot.data['qr_token']
-    assert new_token != old_token
-    assert rot.data['qr_version'] == 2
-    assert stud_c.get(f'/api/containers/resolve/{old_token}/').status_code == 404
-    assert stud_c.get(f'/api/containers/resolve/{new_token}/').status_code == 200
+    # QR token is bound to container_code, and Void/Rotate endpoint is removed
+    from django.urls import Resolver404, resolve
+    assert old_token == code
+    assert f'/q/{code}' in recv.data['qr_url']
+    with pytest.raises(Resolver404):
+        resolve(f'/api/containers/{cid}/rotate-qr/')
 
 
 @pytest.mark.django_db

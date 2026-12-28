@@ -49,9 +49,6 @@ export const useAuthStore = defineStore('auth', {
     canPrintQR() {
       return this.isSysAdmin || this.isChemist || this.isTechnicalOfficer
     },
-    canVoidQR() {
-      return this.isSysAdmin || this.isChemist
-    },
     canConfirmControlled() {
       return this.isSysAdmin || this.isChemist
     },

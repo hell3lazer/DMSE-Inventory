@@ -14,7 +14,10 @@
 
     <q-tab-panels v-model="tab" animated class="bg-transparent">
       <q-tab-panel name="usage" class="q-pa-none">
-        <q-table :rows="usageRows" :columns="usageColumns" row-key="id" :loading="loading" flat class="dmse-table">
+        <div class="row justify-end q-mb-sm">
+          <VisualizerSortBar :options="usageSortOpts" v-model:sort-by="usagePag.sortBy" v-model:descending="usagePag.descending" />
+        </div>
+        <q-table :rows="usageRows" :columns="usageColumns" row-key="id" :loading="loading" v-model:pagination="usagePag" flat class="dmse-table">
           <template v-slot:body-cell-actions="props">
             <q-td :props="props" class="q-gutter-xs">
               <q-btn size="sm" color="positive" label="Confirm & Deduct" @click="decideUsage(props.row, true)" />
@@ -25,7 +28,10 @@
       </q-tab-panel>
 
       <q-tab-panel name="checkouts" class="q-pa-none">
-        <q-table :rows="checkoutRows" :columns="checkoutColumns" row-key="id" :loading="loading" flat class="dmse-table">
+        <div class="row justify-end q-mb-sm">
+          <VisualizerSortBar :options="chkSortOpts" v-model:sort-by="chkPag.sortBy" v-model:descending="chkPag.descending" />
+        </div>
+        <q-table :rows="checkoutRows" :columns="checkoutColumns" row-key="id" :loading="loading" v-model:pagination="chkPag" flat class="dmse-table">
           <template v-slot:body-cell-actions="props">
             <q-td :props="props" class="q-gutter-xs">
               <q-btn size="sm" color="positive" label="Approve Removal" @click="decideCheckout(props.row, true)" />
@@ -43,6 +49,7 @@ import { onMounted, ref } from 'vue'
 import { useQuasar } from 'quasar'
 import api, { extractErrorMessage } from '../services/api'
 import { useAuthStore } from '../stores/auth'
+import VisualizerSortBar from '../components/VisualizerSortBar.vue'
 
 const auth = useAuthStore()
 const $q = useQuasar()
@@ -50,26 +57,30 @@ const tab = ref('usage')
 const usageRows = ref([])
 const checkoutRows = ref([])
 const loading = ref(false)
+const usagePag = ref({ sortBy: 'created_at', descending: true, rowsPerPage: 20 })
+const chkPag = ref({ sortBy: 'created_at', descending: true, rowsPerPage: 20 })
+const usageSortOpts = [{ label: 'Requested', value: 'created_at' }, { label: 'Requester', value: 'username' }, { label: 'Lab', value: 'lab_code' }, { label: 'Amount', value: 'amount' }]
+const chkSortOpts = [{ label: 'Requested', value: 'created_at' }, { label: 'Requester', value: 'username' }, { label: 'Bottle', value: 'container_code' }, { label: 'Scope', value: 'removal_scope' }]
 
 const usageColumns = [
-  { name: 'created_at', label: 'Requested', field: (r) => r.created_at.slice(0, 16).replace('T', ' '), align: 'left' },
-  { name: 'username', label: 'Requester', field: 'username', align: 'left' },
-  { name: 'lab_code', label: 'Lab', field: 'lab_code', align: 'left' },
-  { name: 'container_code', label: 'Bottle', field: 'container_code', align: 'left' },
-  { name: 'item_name', label: 'Chemical', field: 'item_name', align: 'left' },
-  { name: 'amount', label: 'Amount', field: (r) => `${Number(r.amount_entered)} ${r.unit_entered}`, align: 'right' },
-  { name: 'purpose', label: 'Purpose', field: 'purpose', align: 'left' },
+  { name: 'created_at', label: 'Requested', field: (r) => r.created_at.slice(0, 16).replace('T', ' '), align: 'left', sortable: true },
+  { name: 'username', label: 'Requester', field: 'username', align: 'left', sortable: true },
+  { name: 'lab_code', label: 'Lab', field: 'lab_code', align: 'left', sortable: true },
+  { name: 'container_code', label: 'Bottle', field: 'container_code', align: 'left', sortable: true },
+  { name: 'item_name', label: 'Chemical', field: 'item_name', align: 'left', sortable: true },
+  { name: 'amount', label: 'Amount', field: (r) => Number(r.amount_entered), format: (v, r) => `${v} ${r.unit_entered}`, align: 'right', sortable: true },
+  { name: 'purpose', label: 'Purpose', field: 'purpose', align: 'left', sortable: true },
   { name: 'actions', label: 'Actions', align: 'center' }
 ]
 
 const checkoutColumns = [
-  { name: 'created_at', label: 'Requested', field: (r) => r.created_at.slice(0, 16).replace('T', ' '), align: 'left' },
-  { name: 'username', label: 'Requester', field: 'username', align: 'left' },
-  { name: 'container_code', label: 'Bottle', field: 'container_code', align: 'left' },
-  { name: 'item_name', label: 'Chemical', field: 'item_name', align: 'left' },
-  { name: 'removal_scope', label: 'Scope', field: (r) => (r.removal_scope === 'out_of_lab' ? 'Out of Lab' : 'Within Lab'), align: 'left' },
-  { name: 'destination_room', label: 'Destination / Spot', field: (r) => `${r.destination_room} (${r.keeping_spot})`, align: 'left' },
-  { name: 'supervisor_name', label: 'Supervisor', field: (r) => r.supervisor_name || '—', align: 'left' },
+  { name: 'created_at', label: 'Requested', field: (r) => r.created_at.slice(0, 16).replace('T', ' '), align: 'left', sortable: true },
+  { name: 'username', label: 'Requester', field: 'username', align: 'left', sortable: true },
+  { name: 'container_code', label: 'Bottle', field: 'container_code', align: 'left', sortable: true },
+  { name: 'item_name', label: 'Chemical', field: 'item_name', align: 'left', sortable: true },
+  { name: 'removal_scope', label: 'Scope', field: (r) => (r.removal_scope === 'out_of_lab' ? 'Out of Lab' : 'Within Lab'), align: 'left', sortable: true },
+  { name: 'destination_room', label: 'Destination / Spot', field: (r) => `${r.destination_room} (${r.keeping_spot})`, align: 'left', sortable: true },
+  { name: 'supervisor_name', label: 'Supervisor', field: (r) => r.supervisor_name || '—', align: 'left', sortable: true },
   { name: 'actions', label: 'Actions', align: 'center' }
 ]
 

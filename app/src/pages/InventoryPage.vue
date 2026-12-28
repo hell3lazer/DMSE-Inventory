@@ -2,8 +2,10 @@
   <q-page class="q-pa-md">
     <div class="dmse-page-header">
       <div>
-        <div class="text-h5 text-weight-bold">Containers & Stock</div>
-        <div class="text-caption text-grey-6">Manage physical chemical bottles, live whereabouts, and QR labels.</div>
+        <div class="text-h5 dmse-section-heading">Containers & Stock</div>
+        <div class="text-caption q-mt-xs" style="color: var(--muted)">
+          Manage physical chemical bottles, live whereabouts, and permanent container-bound QR labels.
+        </div>
       </div>
       <div class="row q-gutter-sm items-center">
         <q-select
@@ -21,7 +23,8 @@
           @update:model-value="loadContainers"
         />
         <q-input v-model="search" dense outlined clearable placeholder="Search code, chemical, CAS..." debounce="300" @update:model-value="loadContainers" />
-        <q-btn v-if="auth.canReviewLogs" color="primary" icon="add" label="Receive Bottle" @click="openReceive" />
+        <VisualizerSortBar :options="sortOptions" v-model:sort-by="pagination.sortBy" v-model:descending="pagination.descending" />
+        <q-btn v-if="auth.canReviewLogs" class="dmse-gradient-btn" icon="add" label="Receive Bottle" @click="openReceive" />
         <q-btn
           v-if="auth.canPrintQR && selected.length > 0"
           color="secondary"
@@ -47,16 +50,17 @@
       :loading="loading"
       :selection="auth.canPrintQR ? 'multiple' : 'none'"
       v-model:selected="selected"
+      v-model:pagination="pagination"
       :grid="$q.screen.lt.md"
       flat
       class="dmse-table"
     >
       <template v-slot:body-cell-container_code="props">
         <q-td :props="props">
-          <router-link :to="`/q/${props.row.qr_token}`" class="text-primary text-weight-bold">
+          <router-link :to="`/q/${props.row.container_code}`" class="text-primary text-weight-bold">
             {{ props.row.container_code }}
           </router-link>
-          <div class="text-caption text-grey-6">{{ props.row.item_name }}</div>
+          <div class="text-caption" style="color: var(--muted)">{{ props.row.item_name }}</div>
         </q-td>
       </template>
 
@@ -67,7 +71,7 @@
               {{ props.row.active_checkout.removal_scope === 'out_of_lab' ? 'Out of Lab' : 'Off-Shelf' }}
               <template v-if="!auth.isGuest && props.row.active_checkout.username !== 'redacted'">: {{ props.row.active_checkout.username }}</template>
             </q-badge>
-            <div class="text-caption text-grey-6">{{ props.row.active_checkout.destination_room }} · {{ props.row.active_checkout.keeping_spot }}</div>
+            <div class="text-caption" style="color: var(--muted)">{{ props.row.active_checkout.destination_room }} · {{ props.row.active_checkout.keeping_spot }}</div>
           </template>
           <span v-else class="text-grey-7">{{ props.row.lab_code }} · {{ props.row.location_name || 'Unassigned' }}</span>
         </q-td>
@@ -80,32 +84,63 @@
       </template>
 
       <template v-slot:body-cell-actions="props">
-        <q-td :props="props" class="q-gutter-xs">
+        <q-td :props="props" class="q-gutter-xs no-wrap">
           <q-btn size="sm" flat round dense color="primary" icon="qr_code_2" title="View / Print QR" @click="openQrPreview(props.row)" />
+          <q-btn v-if="auth.canReviewLogs" size="sm" flat round dense icon="edit" title="Edit Details" @click="openEdit(props.row)" />
           <q-btn v-if="auth.canReviewLogs" size="sm" flat round dense icon="drive_file_move" title="Move" @click="openTransfer(props.row)" />
           <q-btn v-if="auth.canAdjustOrImport" size="sm" flat round dense icon="tune" title="Adjust Stock" @click="openAdjust(props.row)" />
-          <q-btn v-if="auth.canVoidQR" size="sm" flat round dense icon="refresh" title="Void & Rotate QR" @click="rotateQr(props.row)" />
+          <q-btn v-if="auth.isSysAdmin || auth.isChemist" size="sm" flat round dense color="negative" icon="delete_outline" title="Delete Container" @click="deleteContainer(props.row)" />
         </q-td>
       </template>
     </q-table>
 
+    <!-- Receive Dialog -->
     <q-dialog v-model="receiveDialog">
-      <q-card class="dmse-card" style="min-width: 380px">
+      <q-card class="dmse-card" style="width: 100%; max-width: 440px">
         <q-card-section class="text-h6 text-weight-bold">Receive New Bottle / Container</q-card-section>
         <q-card-section class="q-gutter-sm">
-          <q-select v-model="recv.item" :options="items" option-value="id" option-label="name" emit-value map-options outlined dense label="Chemical / Item" />
-          <q-select v-model="recv.lab" :options="labs" option-value="id" option-label="code" emit-value map-options outlined dense label="Lab" />
+          <q-input v-model="recv.container_code" outlined dense label="Container Code (auto-generated if blank)" />
+          <q-select v-model="recv.item" :options="items" option-value="id" option-label="name" emit-value map-options outlined dense label="Chemical / Item *" />
+          <q-select v-model="recv.lab" :options="labs" option-value="id" option-label="code" emit-value map-options outlined dense label="Lab *" />
           <q-select v-model="recv.location" :options="filteredLocations(recv.lab)" option-value="id" option-label="name" emit-value map-options outlined dense label="Storage Location" clearable />
           <div class="row q-col-gutter-sm">
-            <q-input v-model="recv.initial_quantity" type="number" step="any" outlined dense label="Quantity" class="col-7" />
-            <q-input v-model="recv.unit" outlined dense label="Unit (mL, g...)" class="col-5" />
+            <q-input v-model="recv.initial_quantity" type="number" step="any" outlined dense label="Quantity *" class="col-7" />
+            <q-input v-model="recv.unit" outlined dense label="Unit *" class="col-5" />
           </div>
           <q-input v-model="recv.lot_number" outlined dense label="Lot Number" />
           <q-input v-model="recv.expiry_date" type="date" outlined dense label="Expiry Date" stack-label />
         </q-card-section>
         <q-card-actions align="right">
           <q-btn flat label="Cancel" v-close-popup />
-          <q-btn color="primary" label="Receive" @click="submitReceive" />
+          <q-btn class="dmse-gradient-btn" label="Receive" @click="submitReceive" />
+        </q-card-actions>
+      </q-card>
+    </q-dialog>
+
+    <!-- Edit Container Metadata Dialog (Preserves container_code & QR) -->
+    <q-dialog v-model="editDialog">
+      <q-card class="dmse-card" style="width: 100%; max-width: 440px">
+        <q-card-section>
+          <div class="text-h6 text-weight-bold">Edit {{ editTarget?.container_code }}</div>
+          <div class="text-caption" style="color: var(--muted)">Container code and QR binding are preserved across edits.</div>
+        </q-card-section>
+        <q-card-section class="q-gutter-sm">
+          <q-select v-model="editForm.location" :options="filteredLocations(editTarget?.lab)" option-value="id" option-label="name" emit-value map-options outlined dense label="Storage Location" clearable />
+          <q-select v-model="editForm.supplier" :options="suppliers" option-value="id" option-label="name" emit-value map-options outlined dense label="Supplier" clearable />
+          <div class="row q-col-gutter-sm">
+            <q-input v-model="editForm.lot_number" outlined dense label="Lot Number" class="col-6" />
+            <q-input v-model="editForm.catalog_number" outlined dense label="Catalog #" class="col-6" />
+          </div>
+          <div class="row q-col-gutter-sm">
+            <q-input v-model="editForm.expiry_date" type="date" outlined dense label="Expiry Date" stack-label class="col-6" />
+            <q-select v-model="editForm.status" :options="['active', 'quarantined', 'empty', 'disposed']" outlined dense label="Status" class="col-6" />
+          </div>
+          <q-input v-model="editForm.custom_qr_url" outlined dense label="Custom QR URL (optional override)" />
+          <q-input v-model="editForm.notes" type="textarea" rows="2" outlined dense label="Notes" />
+        </q-card-section>
+        <q-card-actions align="right">
+          <q-btn flat label="Cancel" v-close-popup />
+          <q-btn class="dmse-gradient-btn" label="Save Changes" @click="submitEdit" />
         </q-card-actions>
       </q-card>
     </q-dialog>
@@ -137,7 +172,7 @@
       </q-card>
     </q-dialog>
 
-    <QrPreviewDialog v-model="qrPreviewOpen" :container="qrPreviewTarget" @rotated="loadContainers" />
+    <QrPreviewDialog v-model="qrPreviewOpen" :container="qrPreviewTarget" />
   </q-page>
 </template>
 
@@ -147,6 +182,7 @@ import { useQuasar } from 'quasar'
 import api, { extractErrorMessage } from '../services/api'
 import { useAuthStore } from '../stores/auth'
 import QrPreviewDialog from '../components/QrPreviewDialog.vue'
+import VisualizerSortBar from '../components/VisualizerSortBar.vue'
 
 const auth = useAuthStore()
 const $q = useQuasar()
@@ -160,9 +196,14 @@ const labFilter = ref(null)
 const items = ref([])
 const labs = ref([])
 const locations = ref([])
+const suppliers = ref([])
 
 const receiveDialog = ref(false)
-const recv = ref({ item: null, lab: null, location: null, initial_quantity: '', unit: 'mL', lot_number: '', expiry_date: '' })
+const recv = ref({ container_code: '', item: null, lab: null, location: null, initial_quantity: '', unit: 'mL', lot_number: '', expiry_date: '' })
+
+const editDialog = ref(false)
+const editTarget = ref(null)
+const editForm = ref({ location: null, supplier: null, lot_number: '', catalog_number: '', expiry_date: '', status: 'active', custom_qr_url: '', notes: '' })
 
 const printDialog = ref(false)
 const printPreset = ref('avery_l7160')
@@ -175,12 +216,22 @@ const targetLocation = ref(null)
 const qrPreviewOpen = ref(false)
 const qrPreviewTarget = ref(null)
 
+const pagination = ref({ sortBy: 'container_code', descending: false, rowsPerPage: 25 })
+const sortOptions = [
+  { label: 'Container Code', value: 'container_code' },
+  { label: 'Chemical Name', value: 'item_name' },
+  { label: 'Lab', value: 'lab_code' },
+  { label: 'Balance', value: 'qty' },
+  { label: 'Expiry', value: 'expiry_date' },
+  { label: 'Status', value: 'status' }
+]
+
 const columns = [
   { name: 'container_code', label: 'Bottle / Chemical', field: 'container_code', align: 'left', sortable: true },
-  { name: 'whereabouts', label: 'Location / Whereabouts', align: 'left' },
-  { name: 'qty', label: 'Balance', field: (r) => `${Number(r.current_quantity)} ${r.unit}`, align: 'right' },
-  { name: 'expiry_date', label: 'Expiry', field: (r) => r.expiry_date || '—', align: 'left' },
-  { name: 'status', label: 'Status', field: 'status', align: 'center' },
+  { name: 'whereabouts', label: 'Location / Whereabouts', field: (r) => `${r.lab_code} ${r.location_name || ''}`, align: 'left', sortable: true },
+  { name: 'qty', label: 'Balance', field: (r) => Number(r.current_quantity), format: (v, r) => `${v} ${r.unit}`, align: 'right', sortable: true },
+  { name: 'expiry_date', label: 'Expiry', field: (r) => r.expiry_date || '—', align: 'left', sortable: true },
+  { name: 'status', label: 'Status', field: 'status', align: 'center', sortable: true },
   { name: 'actions', label: 'Actions', align: 'center' }
 ]
 
@@ -196,7 +247,7 @@ async function loadContainers() {
   loading.value = true
   try {
     const { data } = await api.get('/containers/', {
-      params: { search: search.value || undefined, lab: labFilter.value || undefined }
+      params: { search: search.value || undefined, lab: labFilter.value || undefined, page_size: 200 }
     })
     containers.value = data.results || data
   } finally {
@@ -205,15 +256,51 @@ async function loadContainers() {
 }
 
 async function loadLookups() {
-  const [iRes, lRes, locRes] = await Promise.all([api.get('/items/'), api.get('/labs/'), api.get('/locations/')])
+  const [iRes, lRes, locRes] = await Promise.all([api.get('/items/', { params: { page_size: 200 } }), api.get('/labs/'), api.get('/locations/', { params: { page_size: 200 } })])
   items.value = iRes.data.results || iRes.data
   labs.value = lRes.data.results || lRes.data
   locations.value = locRes.data.results || locRes.data
+  if (!auth.isGuest) {
+    try {
+      const sRes = await api.get('/suppliers/', { params: { page_size: 200 } })
+      suppliers.value = sRes.data.results || sRes.data
+    } catch {
+      suppliers.value = []
+    }
+  }
 }
 
 function openReceive() {
-  recv.value = { item: null, lab: null, location: null, initial_quantity: '', unit: 'mL', lot_number: '', expiry_date: '' }
+  recv.value = { container_code: '', item: null, lab: null, location: null, initial_quantity: '', unit: 'mL', lot_number: '', expiry_date: '' }
   receiveDialog.value = true
+}
+
+function openEdit(row) {
+  editTarget.value = row
+  editForm.value = {
+    location: row.location,
+    supplier: row.supplier,
+    lot_number: row.lot_number || '',
+    catalog_number: row.catalog_number || '',
+    expiry_date: row.expiry_date || '',
+    status: row.status,
+    custom_qr_url: row.custom_qr_url || '',
+    notes: row.notes || ''
+  }
+  editDialog.value = true
+}
+
+async function submitEdit() {
+  try {
+    const payload = { ...editForm.value }
+    if (!payload.expiry_date) payload.expiry_date = null
+    const { data } = await api.patch(`/containers/${editTarget.value.id}/`, payload)
+    editDialog.value = false
+    $q.notify({ type: data.storage_warning ? 'warning' : 'positive', message: data.storage_warning || `Updated ${data.container_code}.` })
+    loadContainers()
+  } catch (err) {
+    $q.notify({ type: 'negative', message: extractErrorMessage(err) })
+  }
 }
 
 function openQrPreview(row) {
@@ -291,15 +378,16 @@ function openAdjust(row) {
   })
 }
 
-async function rotateQr(row) {
+function deleteContainer(row) {
   $q.dialog({
-    title: 'Void & Rotate QR Label',
-    message: `Old QR labels for ${row.container_code} will stop working immediately.`,
-    cancel: true
+    title: `Delete ${row.container_code}?`,
+    message: 'Containers with ledger/usage history cannot be deleted (dispose or merge them instead).',
+    cancel: true,
+    ok: { label: 'Delete', color: 'negative' }
   }).onOk(async () => {
     try {
-      await api.post(`/containers/${row.id}/rotate-qr/`, { reason: 'Reprint / damaged label' })
-      $q.notify({ type: 'info', message: 'QR token rotated. Print a new label.' })
+      await api.delete(`/containers/${row.id}/`)
+      $q.notify({ type: 'info', message: `Deleted ${row.container_code}.` })
       loadContainers()
     } catch (err) {
       $q.notify({ type: 'negative', message: extractErrorMessage(err) })

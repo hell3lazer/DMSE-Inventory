@@ -2,9 +2,9 @@
   <q-page class="q-pa-md">
     <div class="dmse-page-header">
       <div>
-        <div class="text-h5 text-weight-bold">QR Label Studio</div>
-        <div class="text-caption text-grey-6">
-          Preview bottle QR codes, choose a sticker sheet start slot, and download print-ready A4 PDFs.
+        <div class="text-h5 dmse-section-heading">QR Label Studio</div>
+        <div class="text-caption q-mt-xs" style="color: var(--muted)">
+          Preview bottle QR codes (bound to container code), choose a sticker sheet start slot, and download print-ready A4 PDFs.
         </div>
       </div>
       <div class="row q-gutter-sm items-center">
@@ -31,12 +31,16 @@
           debounce="300"
           @update:model-value="loadContainers"
         />
+        <VisualizerSortBar
+          :options="sortOptions"
+          v-model:sort-by="pagination.sortBy"
+          v-model:descending="pagination.descending"
+        />
         <q-btn outline color="primary" label="Select All Visible" @click="selectAllVisible" :disable="!containers.length" />
       </div>
     </div>
 
     <div class="row q-col-gutter-md">
-      <!-- Bottle Selection & Live Preview Cards -->
       <div class="col-12 col-lg-8">
         <q-card class="dmse-card">
           <q-card-section class="row items-center justify-between q-pb-sm">
@@ -53,8 +57,8 @@
             :loading="loading"
             selection="multiple"
             v-model:selected="selected"
+            v-model:pagination="pagination"
             flat
-            :pagination="{ rowsPerPage: 15 }"
           >
             <template v-slot:body-cell-container_code="props">
               <q-td :props="props">
@@ -70,7 +74,6 @@
         </q-card>
       </div>
 
-      <!-- Visual A4 Sticker Sheet Offset Grid & Print Panel -->
       <div class="col-12 col-lg-4">
         <q-card class="dmse-card q-pa-md">
           <div class="text-subtitle1 text-weight-bold q-mb-sm">A4 Sticker Sheet Layout</div>
@@ -89,13 +92,13 @@
             @update:model-value="startOffset = 0"
           />
 
-          <div class="text-caption text-grey-6 q-mb-xs">
+          <div class="text-caption q-mb-xs" style="color: var(--muted)">
             Click the starting slot on your sheet (skips {{ startOffset }} already-used label(s)):
           </div>
 
           <div
             class="q-pa-sm rounded-borders q-mb-md"
-            style="border: 1px solid var(--dmse-border); display: grid; gap: 6px"
+            style="border: 1px solid var(--border); display: grid; gap: 6px"
             :style="{ gridTemplateColumns: `repeat(${gridCols}, 1fr)` }"
           >
             <div
@@ -110,10 +113,9 @@
           </div>
 
           <q-btn
-            color="primary"
+            class="full-width dmse-gradient-btn"
             icon="picture_as_pdf"
             :label="`Download PDF (${selected.length} label${selected.length === 1 ? '' : 's'})`"
-            class="full-width"
             :disable="selected.length === 0"
             :loading="downloading"
             @click="downloadPdf"
@@ -122,7 +124,7 @@
       </div>
     </div>
 
-    <QrPreviewDialog v-model="qrDialog" :container="previewContainer" @rotated="loadContainers" />
+    <QrPreviewDialog v-model="qrDialog" :container="previewContainer" />
   </q-page>
 </template>
 
@@ -131,6 +133,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useQuasar } from 'quasar'
 import api, { extractErrorMessage } from '../services/api'
 import QrPreviewDialog from '../components/QrPreviewDialog.vue'
+import VisualizerSortBar from '../components/VisualizerSortBar.vue'
 
 const $q = useQuasar()
 const containers = ref([])
@@ -147,14 +150,22 @@ const downloading = ref(false)
 const qrDialog = ref(false)
 const previewContainer = ref(null)
 
+const pagination = ref({ sortBy: 'container_code', descending: false, rowsPerPage: 15 })
+const sortOptions = [
+  { label: 'Container Code', value: 'container_code' },
+  { label: 'Chemical / Item', value: 'item_name' },
+  { label: 'Lab', value: 'lab_code' },
+  { label: 'Expiry Date', value: 'expiry_date' }
+]
+
 const gridCols = computed(() => (preset.value === 'avery_l7160' ? 3 : 2))
 const totalSlots = computed(() => (preset.value === 'avery_l7160' ? 21 : 10))
 
 const columns = [
   { name: 'container_code', label: 'Code', field: 'container_code', align: 'left', sortable: true },
   { name: 'item_name', label: 'Chemical / Item', field: 'item_name', align: 'left', sortable: true },
-  { name: 'lab_code', label: 'Lab', field: 'lab_code', align: 'left' },
-  { name: 'expiry_date', label: 'Expiry', field: (r) => r.expiry_date || '—', align: 'left' },
+  { name: 'lab_code', label: 'Lab', field: 'lab_code', align: 'left', sortable: true },
+  { name: 'expiry_date', label: 'Expiry', field: (r) => r.expiry_date || '—', align: 'left', sortable: true },
   { name: 'qr', label: 'Preview', align: 'center' }
 ]
 
@@ -163,19 +174,19 @@ function slotStyle(idx) {
     return { background: 'rgba(148, 163, 184, 0.2)', color: '#94a3b8', border: '1px dashed #cbd5e1' }
   }
   if (idx < startOffset.value + selected.value.length) {
-    return { background: '#4f46e5', color: '#ffffff', border: '1px solid #4f46e5' }
+    return { background: '#131139', color: '#ffffff', border: '1px solid #131139' }
   }
   if (idx === startOffset.value) {
-    return { background: 'rgba(79, 70, 229, 0.14)', color: '#4f46e5', border: '1px solid #4f46e5' }
+    return { background: 'rgba(227, 66, 52, 0.14)', color: '#e34234', border: '1px solid #e34234' }
   }
-  return { border: '1px solid var(--dmse-border)' }
+  return { border: '1px solid var(--border)' }
 }
 
 async function loadContainers() {
   loading.value = true
   try {
     const { data } = await api.get('/containers/', {
-      params: { search: search.value || undefined, lab: labFilter.value || undefined }
+      params: { search: search.value || undefined, lab: labFilter.value || undefined, page_size: 200 }
     })
     containers.value = data.results || data
   } finally {

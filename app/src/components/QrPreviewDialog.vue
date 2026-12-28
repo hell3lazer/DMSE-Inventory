@@ -3,10 +3,9 @@
     <q-card class="dmse-card" style="min-width: 340px; max-width: 440px; width: 100%">
       <q-card-section class="row items-center justify-between">
         <div>
-          <div class="text-overline text-primary">{{ container?.container_code }}</div>
           <div class="text-h6 text-weight-bold">{{ container?.item_name }}</div>
-          <div class="text-caption text-grey-6">
-            {{ container?.lab_code }} · {{ container?.location_name || 'Unassigned' }} · QR v{{ container?.qr_version }}
+          <div class="text-caption" style="color: var(--muted)">
+            {{ container?.lab_code }} · {{ container?.location_name || 'Unassigned' }}
           </div>
         </div>
         <q-btn flat round dense icon="close" v-close-popup />
@@ -15,6 +14,11 @@
       <q-separator />
 
       <q-card-section class="flex flex-center column q-pa-lg">
+        <!-- Container code displayed bold and centered directly above QR code -->
+        <div class="text-subtitle1 text-weight-bolder text-primary q-mb-xs" style="letter-spacing: 0.04em">
+          {{ container?.container_code }}
+        </div>
+
         <q-spinner v-if="loadingSvg" size="42px" color="primary" />
         <div
           v-else-if="svgMarkup"
@@ -22,7 +26,7 @@
           style="border: 1px solid #e2e8f0"
           v-html="svgMarkup"
         />
-        <div class="text-caption text-grey-6 q-mt-sm text-center" style="word-break: break-all">
+        <div class="text-caption q-mt-sm text-center" style="word-break: break-all; color: var(--muted)">
           {{ container?.qr_url }}
         </div>
       </q-card-section>
@@ -30,26 +34,15 @@
       <q-separator />
 
       <q-card-actions class="q-pa-md row q-gutter-sm justify-between">
-        <div class="row q-gutter-xs">
-          <q-btn outline color="primary" icon="content_copy" label="Copy URL" size="sm" @click="copyUrl" />
-          <q-btn
-            v-if="auth.canPrintQR"
-            color="primary"
-            icon="picture_as_pdf"
-            label="Print Label"
-            size="sm"
-            :loading="printing"
-            @click="printSingle"
-          />
-        </div>
+        <q-btn outline color="primary" icon="content_copy" label="Copy URL" size="sm" @click="copyUrl" />
         <q-btn
-          v-if="auth.canVoidQR"
-          flat
-          color="negative"
-          icon="refresh"
-          label="Void & Rotate"
+          v-if="auth.canPrintQR"
+          color="primary"
+          icon="picture_as_pdf"
+          label="Print Label"
           size="sm"
-          @click="rotate"
+          :loading="printing"
+          @click="printSingle"
         />
       </q-card-actions>
     </q-card>
@@ -67,7 +60,7 @@ const props = defineProps({
   container: { type: Object, default: null }
 })
 
-const emit = defineEmits(['update:modelValue', 'rotated'])
+defineEmits(['update:modelValue'])
 
 const auth = useAuthStore()
 const $q = useQuasar()
@@ -89,7 +82,7 @@ async function fetchSvg() {
   }
 }
 
-watch(() => [props.modelValue, props.container?.id, props.container?.qr_version], fetchSvg, { immediate: true })
+watch(() => [props.modelValue, props.container?.id, props.container?.qr_url], fetchSvg, { immediate: true })
 
 async function copyUrl() {
   if (!props.container?.qr_url) return
@@ -116,21 +109,5 @@ async function printSingle() {
   } finally {
     printing.value = false
   }
-}
-
-function rotate() {
-  $q.dialog({
-    title: 'Void & Rotate QR Label',
-    message: `Existing printed QR stickers for ${props.container.container_code} will stop working immediately.`,
-    cancel: true
-  }).onOk(async () => {
-    try {
-      const { data } = await api.post(`/containers/${props.container.id}/rotate-qr/`, { reason: 'Rotated from preview' })
-      $q.notify({ type: 'info', message: `QR rotated to v${data.qr_version}.` })
-      emit('rotated', data)
-    } catch (err) {
-      $q.notify({ type: 'negative', message: extractErrorMessage(err) })
-    }
-  })
 }
 </script>

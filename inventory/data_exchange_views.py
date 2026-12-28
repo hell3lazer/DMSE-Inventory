@@ -50,16 +50,25 @@ class DataExchangeImportView(APIView):
     def post(self, request):
         entity = (request.query_params.get('entity') or 'containers').strip().lower()
         dry_run = str(request.query_params.get('dry_run', 'false')).lower() in ('1', 'true', 'yes')
-        existing_mode = (request.query_params.get('existing_mode') or 'skip').lower()
-        if existing_mode not in ('skip', 'update', 'error'):
-            existing_mode = 'skip'
+        existing_mode = (request.query_params.get('existing_mode') or 'merge').lower()
+        if existing_mode not in ('merge', 'overwrite', 'skip', 'update', 'error'):
+            existing_mode = 'merge'
+        replace_missing = str(request.query_params.get('replace_missing', 'false')).lower() in ('1', 'true', 'yes')
+        if replace_missing and not request.user.effective_sys_admin:
+            raise PermissionDenied('Only System Administrators can use Replace Entire Table mode.')
 
         upload = request.FILES.get('file')
         if not upload:
             raise ValidationError({'file': 'Upload an .xlsx or .csv file under field "file".'})
 
         if entity == 'all':
-            result = import_combined_workbook(upload, actor=request.user, dry_run=dry_run, existing_mode=existing_mode)
+            result = import_combined_workbook(
+                upload,
+                actor=request.user,
+                dry_run=dry_run,
+                existing_mode=existing_mode,
+                replace_missing=replace_missing,
+            )
             code = status.HTTP_200_OK if (dry_run or result['error_count']) else status.HTTP_201_CREATED
             return Response(result, status=code)
 
@@ -75,6 +84,7 @@ class DataExchangeImportView(APIView):
             actor=request.user,
             dry_run=dry_run,
             existing_mode=existing_mode,
+            replace_missing=replace_missing,
         )
         code = status.HTTP_200_OK if (dry_run or result['error_count']) else status.HTTP_201_CREATED
         return Response(result, status=code)
@@ -85,8 +95,12 @@ class DataExchangeExportView(APIView):
 
     def get(self, request):
         raw_entities = (request.query_params.get('entities') or 'all').strip().lower()
+        template_format = str(request.query_params.get('template_format', 'false')).lower() in ('1', 'true', 'yes')
         if raw_entities == 'all':
-            entity_keys = [s['key'] for s in ENTITY_SPECS if can_user_export_entity(request.user, s['key'])]
+            entity_keys = [
+                s['key'] for s in ENTITY_SPECS
+                if can_user_export_entity(request.user, s['key']) and (not template_format or s['importable'])
+            ]
         else:
             entity_keys = [k.strip() for k in raw_entities.split(',') if k.strip()]
             for k in entity_keys:
@@ -113,6 +127,8 @@ class DataExchangeExportView(APIView):
             lab_id=lab_id,
             status_filter=status_filter,
             quantity_mode=quantity_mode,
+            template_format=template_format,
+            request=request,
         )
         resp = HttpResponse(data, content_type=content_type)
         resp['Content-Disposition'] = f'attachment; filename="{filename}"'

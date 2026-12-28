@@ -1,11 +1,13 @@
 import csv
 import datetime
 import io
+import json
 from decimal import Decimal, InvalidOperation
 
 import openpyxl
 from django.contrib.auth import get_user_model
 from django.db import transaction
+from django.db.models import ProtectedError
 from django.utils import timezone
 
 from accounts.models import AccountAuditLog, LabRole
@@ -22,7 +24,7 @@ from labs.models import CabinetType, Lab, Location
 from usage.models import ContainerCheckout, UsageLog
 from .exporter import _fmt_decimal, build_roundtrip_rows
 from .importer import TEMPLATE_HEADERS as CONTAINER_HEADERS
-from .importer import _parse_bool, _parse_date, _read_rows, import_inventory_file
+from .importer import _parse_bool, _parse_date, _parse_int_id, _read_rows, import_inventory_file
 from .models import (
     ChemicalProfile,
     Container,
@@ -43,11 +45,11 @@ ENTITY_SPECS = [
         'importable': True,
         'exportable': True,
         'headers': [
-            'code', 'name', 'building', 'floor', 'room', 'description',
+            'id', 'code', 'name', 'building', 'floor', 'room', 'description',
             'incharge_name', 'incharge_email', 'incharge_phone', 'is_active',
         ],
         'sample': [
-            'DMSE-SYN', 'Materials Synthesis Lab', 'Block B', '2', 'B201',
+            '', 'DMSE-SYN', 'Materials Synthesis Lab', 'Block B', '2', 'B201',
             'Primary synthesis lab', 'Dr. Perera', 'perera@uom.lk', '0112650000', 'true',
         ],
     },
@@ -58,11 +60,11 @@ ENTITY_SPECS = [
         'importable': True,
         'exportable': True,
         'headers': [
-            'lab_code', 'location_code', 'location_name', 'cabinet_type_code',
+            'id', 'lab_code', 'location_code', 'location_name', 'cabinet_type_code',
             'cabinet_type_name', 'room', 'cabinet', 'shelf', 'notes', 'is_active',
         ],
         'sample': [
-            'DMSE-SYN', 'SYN-F1', 'Flammables Cabinet 1', 'FLAM',
+            '', 'DMSE-SYN', 'SYN-F1', 'Flammables Cabinet 1', 'FLAM',
             'Flammables Cabinet', 'B201', 'Cabinet F1', 'Shelf 1', '', 'true',
         ],
     },
@@ -73,11 +75,11 @@ ENTITY_SPECS = [
         'importable': True,
         'exportable': True,
         'headers': [
-            'storage_group_code', 'storage_group_name', 'cabinet_type_code',
+            'id', 'storage_group_code', 'storage_group_name', 'cabinet_type_code',
             'cabinet_type_name', 'rule_mode', 'note',
         ],
         'sample': [
-            'FLAM', 'Flammables', 'ACID', 'Corrosives / Acid Cabinet',
+            '', 'FLAM', 'Flammables', 'ACID', 'Corrosives / Acid Cabinet',
             'block', 'Never store flammables with acids',
         ],
     },
@@ -88,14 +90,14 @@ ENTITY_SPECS = [
         'importable': True,
         'exportable': True,
         'headers': [
-            'sku', 'name', 'item_type', 'category', 'default_unit', 'reorder_level',
+            'id', 'sku', 'name', 'item_type', 'category', 'default_unit', 'reorder_level',
             'description', 'cas_number', 'formula', 'molecular_weight', 'physical_state',
             'density_g_per_ml', 'hazard_level', 'signal_word', 'ghs_pictograms',
             'h_statements', 'p_statements', 'safety_notes', 'storage_group_code',
             'is_controlled', 'regulation_category', 'sds_url', 'sds_revision_date', 'is_active',
         ],
         'sample': [
-            'CHEM-00001', 'Acetone (AR)', 'chemical', 'Solvent', 'mL', '500',
+            '', '', 'Acetone (AR)', 'chemical', 'Solvent', 'mL', '500',
             'Analytical grade solvent', '67-64-1', 'C3H6O', '58.08', 'liquid',
             '0.7845', 'medium', 'Warning', 'flammable,irritant',
             'H225', 'P210', 'Keep away from sparks', 'FLAM',
@@ -110,10 +112,10 @@ ENTITY_SPECS = [
         'exportable': True,
         'headers': list(CONTAINER_HEADERS),
         'sample': [
-            'DMSE-SYN', 'SYN-F1', 'Acetone (AR)', 'CHEM-00001', '67-64-1', 'C3H6O',
+            '', 'DMSE-SYN', 'SYN-F1', 'Acetone (AR)', '', '67-64-1', 'C3H6O',
             'Solvent', 'medium', 'flammable,irritant', 'false', 'FLAM', '0.7845',
             '500', '', 'LOT-2026-01', 'Sigma-Aldrich', '2500', 'mL',
-            '2026-01-15', '2028-01-15', 'Analytical grade',
+            '2026-01-15', '2028-01-15', 'Analytical grade', '',
         ],
     },
     {
@@ -123,12 +125,12 @@ ENTITY_SPECS = [
         'importable': True,
         'exportable': True,
         'headers': [
-            'asset_tag', 'item_sku', 'item_name', 'item_type', 'serial_number',
+            'id', 'asset_tag', 'item_sku', 'item_name', 'item_type', 'serial_number',
             'lab_code', 'location_code', 'status', 'last_calibrated_date',
             'calibration_due_date', 'maintenance_notes',
         ],
         'sample': [
-            'DMSE-EQ-001', '', 'Analytical Balance 0.1mg', 'equipment', 'SN-90210',
+            '', 'DMSE-EQ-001', '', 'Analytical Balance 0.1mg', 'equipment', 'SN-90210',
             'DMSE-SYN', '', 'available', '2026-01-10', '2027-01-10', '',
         ],
     },
@@ -139,12 +141,12 @@ ENTITY_SPECS = [
         'importable': True,
         'exportable': True,
         'headers': [
-            'username', 'email', 'first_name', 'last_name', 'student_or_staff_id',
+            'id', 'username', 'email', 'first_name', 'last_name', 'student_or_staff_id',
             'phone', 'department', 'is_active', 'is_student', 'is_chemist',
             'is_academic_staff', 'is_sys_admin', 'lab_roles',
         ],
         'sample': [
-            's2026001', 's2026001@uom.lk', 'Amaya', 'Perera', '260001A',
+            '', 's2026001', 's2026001@uom.lk', 'Amaya', 'Perera', '260001A',
             '', 'DMSE', 'true', 'true', 'false', 'false', 'false', '',
         ],
     },
@@ -332,7 +334,15 @@ def _scoped_lab_ids_for_export(user, requested_lab_id: int | None = None) -> lis
     return managed
 
 
-def _export_entity_rows(entity_key: str, *, user, lab_ids: list[int] | None, status_filter: str | None, quantity_mode: str) -> list[list]:
+def _export_entity_rows(
+    entity_key: str,
+    *,
+    user,
+    lab_ids: list[int] | None,
+    status_filter: str | None,
+    quantity_mode: str,
+    request=None,
+) -> list[list]:
     rows: list[list] = []
     if entity_key == 'labs':
         qs = Lab.objects.all().order_by('code')
@@ -340,7 +350,7 @@ def _export_entity_rows(entity_key: str, *, user, lab_ids: list[int] | None, sta
             qs = qs.filter(id__in=lab_ids)
         for obj in qs:
             rows.append([
-                obj.code, obj.name, obj.building, obj.floor, obj.room, obj.description,
+                obj.id, obj.code, obj.name, obj.building, obj.floor, obj.room, obj.description,
                 obj.incharge_name, obj.incharge_email, obj.incharge_phone,
                 'true' if obj.is_active else 'false',
             ])
@@ -350,7 +360,7 @@ def _export_entity_rows(entity_key: str, *, user, lab_ids: list[int] | None, sta
             qs = qs.filter(lab_id__in=lab_ids)
         for obj in qs:
             rows.append([
-                obj.lab.code, obj.code, obj.name, obj.cabinet_type.code, obj.cabinet_type.name,
+                obj.id, obj.lab.code, obj.code, obj.name, obj.cabinet_type.code, obj.cabinet_type.name,
                 obj.room, obj.cabinet, obj.shelf, obj.notes,
                 'true' if obj.is_active else 'false',
             ])
@@ -358,7 +368,7 @@ def _export_entity_rows(entity_key: str, *, user, lab_ids: list[int] | None, sta
         qs = StorageCompatibilityRule.objects.select_related('storage_group', 'cabinet_type').order_by('storage_group__code', 'cabinet_type__code')
         for obj in qs:
             rows.append([
-                obj.storage_group.code, obj.storage_group.name,
+                obj.id, obj.storage_group.code, obj.storage_group.name,
                 obj.cabinet_type.code, obj.cabinet_type.name, obj.rule_mode, obj.note,
             ])
     elif entity_key == 'catalogue':
@@ -366,7 +376,7 @@ def _export_entity_rows(entity_key: str, *, user, lab_ids: list[int] | None, sta
         for item in qs:
             p = getattr(item, 'chemical_profile', None)
             rows.append([
-                item.sku, item.name, item.item_type, item.category, item.default_unit,
+                item.id, item.sku, item.name, item.item_type, item.category, item.default_unit,
                 _fmt_decimal(item.reorder_level), item.description,
                 p.cas_number if p else '', p.formula if p else '',
                 _fmt_decimal(p.molecular_weight) if p else '',
@@ -392,7 +402,7 @@ def _export_entity_rows(entity_key: str, *, user, lab_ids: list[int] | None, sta
             qs = qs.filter(lab_id__in=lab_ids)
         if status_filter:
             qs = qs.filter(status=status_filter)
-        for r in build_roundtrip_rows(qs, quantity_mode=quantity_mode):
+        for r in build_roundtrip_rows(qs, quantity_mode=quantity_mode, request=request):
             rows.append([r[h] for h in CONTAINER_HEADERS])
     elif entity_key == 'equipment':
         qs = EquipmentAsset.objects.select_related('item', 'lab', 'location').order_by('asset_tag')
@@ -402,7 +412,7 @@ def _export_entity_rows(entity_key: str, *, user, lab_ids: list[int] | None, sta
             qs = qs.filter(status=status_filter)
         for a in qs:
             rows.append([
-                a.asset_tag, a.item.sku, a.item.name, a.item.item_type, a.serial_number,
+                a.id, a.asset_tag, a.item.sku, a.item.name, a.item.item_type, a.serial_number,
                 a.lab.code, a.location.code if a.location else '', a.status,
                 a.last_calibrated_date.isoformat() if a.last_calibrated_date else '',
                 a.calibration_due_date.isoformat() if a.calibration_due_date else '',
@@ -415,7 +425,7 @@ def _export_entity_rows(entity_key: str, *, user, lab_ids: list[int] | None, sta
         for u in qs:
             lr_str = ';'.join(f'{lr.lab.code}:{lr.role}' for lr in u.lab_roles.all())
             rows.append([
-                u.username, u.email, u.first_name, u.last_name, u.student_or_staff_id,
+                u.id, u.username, u.email, u.first_name, u.last_name, u.student_or_staff_id,
                 u.phone, u.department,
                 'true' if u.is_active else 'false',
                 'true' if u.is_student else 'false',
@@ -477,7 +487,6 @@ def _export_entity_rows(entity_key: str, *, user, lab_ids: list[int] | None, sta
                 e.unit, e.actor.username, e.source_reference, e.note,
             ])
     elif entity_key == 'account_audits':
-        import json
         for log in AccountAuditLog.objects.all().order_by('-created_at'):
             rows.append([
                 log.id, log.created_at.isoformat(), log.action,
@@ -495,19 +504,22 @@ def export_entities_bytes(
     lab_id: int | None = None,
     status_filter: str | None = None,
     quantity_mode: str = 'current',
+    template_format: bool = False,
+    request=None,
 ) -> tuple[bytes, str, str]:
     lab_ids = _scoped_lab_ids_for_export(user, lab_id)
     stamp = timezone.localdate().isoformat()
+    suffix = '_template_data' if template_format else ''
 
     if len(entity_keys) == 1 and output == 'csv':
         key = entity_keys[0]
         spec = SPEC_BY_KEY[key]
-        rows = _export_entity_rows(key, user=user, lab_ids=lab_ids, status_filter=status_filter, quantity_mode=quantity_mode)
+        rows = _export_entity_rows(key, user=user, lab_ids=lab_ids, status_filter=status_filter, quantity_mode=quantity_mode, request=request)
         buf = io.StringIO()
         writer = csv.writer(buf)
         writer.writerow(spec['headers'])
         writer.writerows(rows)
-        return buf.getvalue().encode('utf-8-sig'), 'text/csv', f'dmse_{key}_{stamp}.csv'
+        return buf.getvalue().encode('utf-8-sig'), 'text/csv', f'dmse_{key}{suffix}_{stamp}.csv'
 
     wb = openpyxl.Workbook()
     first = True
@@ -518,10 +530,10 @@ def export_entities_bytes(
             ws.title = spec['sheet']
             first = False
         ws.append(spec['headers'])
-        for r in _export_entity_rows(key, user=user, lab_ids=lab_ids, status_filter=status_filter, quantity_mode=quantity_mode):
+        for r in _export_entity_rows(key, user=user, lab_ids=lab_ids, status_filter=status_filter, quantity_mode=quantity_mode, request=request):
             ws.append(r)
 
-    if len(entity_keys) > 1:
+    if len(entity_keys) > 1 and not template_format:
         ws_meta = wb.create_sheet('Backup Info')
         ws_meta.append(['Generated At', timezone.now().isoformat()])
         ws_meta.append(['Entities', ', '.join(entity_keys)])
@@ -530,7 +542,7 @@ def export_entities_bytes(
 
     buf = io.BytesIO()
     wb.save(buf)
-    filename = f'dmse_{entity_keys[0]}_{stamp}.xlsx' if len(entity_keys) == 1 else f'dmse_combined_backup_{stamp}.xlsx'
+    filename = f'dmse_{entity_keys[0]}{suffix}_{stamp}.xlsx' if len(entity_keys) == 1 else f'dmse_combined{suffix or "_backup"}_{stamp}.xlsx'
     return buf.getvalue(), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', filename
 
 
@@ -541,221 +553,319 @@ def _s(row: dict, key: str) -> str:
     return str(v).strip() if v is not None else ''
 
 
-def _import_labs_rows(rows, *, actor, dry_run, existing_mode):
-    errors, preview, created, updated, skipped = [], [], 0, 0, 0
+def _norm_mode(existing_mode: str) -> str:
+    if existing_mode == 'update':
+        return 'merge'
+    return existing_mode if existing_mode in ('merge', 'overwrite', 'skip', 'error') else 'merge'
+
+
+def _replace_missing_records(model_cls, touched_ids: set[int], *, deactivate_field: str | None = 'is_active', exclude_pks: set[int] | None = None) -> int:
+    qs = model_cls.objects.exclude(id__in=touched_ids)
+    if exclude_pks:
+        qs = qs.exclude(id__in=exclude_pks)
+    removed = 0
+    for obj in list(qs):
+        try:
+            obj.delete()
+            removed += 1
+        except ProtectedError:
+            if deactivate_field and hasattr(obj, deactivate_field) and getattr(obj, deactivate_field):
+                setattr(obj, deactivate_field, False)
+                obj.save(update_fields=[deactivate_field])
+                removed += 1
+    return removed
+
+
+def _import_labs_rows(rows, *, actor, dry_run, existing_mode, replace_missing=False):
+    mode = _norm_mode(existing_mode)
+    errors, preview, created, updated, skipped, touched = [], [], 0, 0, 0, set()
     for r in rows:
         rn = r['_row_num']
+        row_id = _parse_int_id(r.get('id'))
         code, name = _s(r, 'code'), _s(r, 'name')
-        if not code or not name:
-            errors.append({'row': rn, 'error': 'code and name are required.'})
+        existing = (Lab.objects.filter(pk=row_id).first() if row_id else None) or (Lab.objects.filter(code__iexact=code).first() if code else None)
+        if not existing and (not code or not name):
+            errors.append({'row': rn, 'error': 'code and name are required for new labs.'})
             continue
-        existing = Lab.objects.filter(code__iexact=code).first()
-        if existing and existing_mode == 'error':
-            errors.append({'row': rn, 'error': f'Lab "{code}" already exists.'})
+        if existing and mode == 'error':
+            errors.append({'row': rn, 'error': f'Lab "{existing.code}" already exists.'})
             continue
-        action = 'skip' if (existing and existing_mode == 'skip') else ('update' if existing else 'create')
-        preview.append({'row': rn, 'action': action, 'key': code, 'name': name})
+        action = 'skip' if (existing and mode == 'skip') else (mode if existing else 'create')
+        preview.append({'row': rn, 'action': action, 'key': code or (existing.code if existing else ''), 'name': name or (existing.name if existing else '')})
         if dry_run or action == 'skip':
+            if existing:
+                touched.add(existing.id)
             if action == 'skip':
                 skipped += 1
             continue
-        defaults = {
-            'name': name,
-            'building': _s(r, 'building'),
-            'floor': _s(r, 'floor'),
-            'room': _s(r, 'room'),
-            'description': _s(r, 'description'),
-            'incharge_name': _s(r, 'incharge_name'),
-            'incharge_email': _s(r, 'incharge_email'),
-            'incharge_phone': _s(r, 'incharge_phone'),
-            'is_active': _parse_bool(r.get('is_active')) if r.get('is_active') not in (None, '') else True,
-        }
         if existing:
-            for k, v in defaults.items():
-                setattr(existing, k, v)
+            is_ov = mode == 'overwrite'
+            for f in ('name', 'building', 'floor', 'room', 'description', 'incharge_name', 'incharge_email', 'incharge_phone'):
+                val = _s(r, f)
+                if is_ov or val:
+                    if f == 'name' and not val:
+                        continue
+                    setattr(existing, f, val)
+            if r.get('is_active') not in (None, ''):
+                existing.is_active = _parse_bool(r.get('is_active'))
             existing.save()
+            touched.add(existing.id)
             updated += 1
         else:
-            Lab.objects.create(code=code, **defaults)
+            obj = Lab.objects.create(
+                code=code, name=name, building=_s(r, 'building'), floor=_s(r, 'floor'),
+                room=_s(r, 'room'), description=_s(r, 'description'),
+                incharge_name=_s(r, 'incharge_name'), incharge_email=_s(r, 'incharge_email'),
+                incharge_phone=_s(r, 'incharge_phone'),
+                is_active=_parse_bool(r.get('is_active')) if r.get('is_active') not in (None, '') else True,
+            )
+            touched.add(obj.id)
             created += 1
-    return {'valid_count': len(preview), 'imported_count': created, 'updated_count': updated, 'skipped_count': skipped, 'error_count': len(errors), 'preview': preview, 'errors': errors}
+    removed = _replace_missing_records(Lab, touched) if (not dry_run and not errors and replace_missing and actor.effective_sys_admin) else 0
+    return {'valid_count': len(preview), 'imported_count': created, 'updated_count': updated, 'skipped_count': skipped, 'removed_count': removed, 'error_count': len(errors), 'preview': preview, 'errors': errors}
 
 
-def _import_locations_rows(rows, *, actor, dry_run, existing_mode):
-    errors, preview, created, updated, skipped = [], [], 0, 0, 0
+def _import_locations_rows(rows, *, actor, dry_run, existing_mode, replace_missing=False):
+    mode = _norm_mode(existing_mode)
+    errors, preview, created, updated, skipped, touched = [], [], 0, 0, 0, set()
     allowed_labs = None if (actor.effective_sys_admin or actor.is_chemist) else set(actor.managed_lab_ids([LabRole.ROLE_TECHNICAL_OFFICER]))
     for r in rows:
         rn = r['_row_num']
+        row_id = _parse_int_id(r.get('id'))
         lab_code, loc_code, loc_name = _s(r, 'lab_code'), _s(r, 'location_code'), _s(r, 'location_name')
         cab_code, cab_name = _s(r, 'cabinet_type_code'), _s(r, 'cabinet_type_name')
-        if not lab_code or not loc_code or not loc_name or not cab_code:
-            errors.append({'row': rn, 'error': 'lab_code, location_code, location_name, and cabinet_type_code are required.'})
-            continue
-        lab = Lab.objects.filter(code__iexact=lab_code).first()
+        existing = Location.objects.select_related('lab').filter(pk=row_id).first() if row_id else None
+        lab = Lab.objects.filter(code__iexact=lab_code).first() if lab_code else (existing.lab if existing else None)
         if not lab:
-            errors.append({'row': rn, 'error': f'Unknown lab_code "{lab_code}".'})
+            errors.append({'row': rn, 'error': f'Unknown or missing lab_code "{lab_code}".'})
             continue
         if allowed_labs is not None and lab.id not in allowed_labs:
             errors.append({'row': rn, 'error': f'No permission to modify locations in lab "{lab.code}".'})
             continue
-        existing = Location.objects.filter(lab=lab, code__iexact=loc_code).first()
-        if existing and existing_mode == 'error':
-            errors.append({'row': rn, 'error': f'Location "{loc_code}" already exists in "{lab.code}".'})
+        if not existing and loc_code:
+            existing = Location.objects.filter(lab=lab, code__iexact=loc_code).first()
+        if not existing and (not loc_code or not loc_name or not cab_code):
+            errors.append({'row': rn, 'error': 'lab_code, location_code, location_name, and cabinet_type_code are required.'})
             continue
-        action = 'skip' if (existing and existing_mode == 'skip') else ('update' if existing else 'create')
-        preview.append({'row': rn, 'action': action, 'key': f'{lab.code}/{loc_code}', 'name': loc_name})
+        if existing and mode == 'error':
+            errors.append({'row': rn, 'error': f'Location "{existing.code}" already exists in "{lab.code}".'})
+            continue
+        action = 'skip' if (existing and mode == 'skip') else (mode if existing else 'create')
+        preview.append({'row': rn, 'action': action, 'key': f'{lab.code}/{loc_code or (existing.code if existing else "")}', 'name': loc_name or (existing.name if existing else '')})
         if dry_run or action == 'skip':
+            if existing:
+                touched.add(existing.id)
             if action == 'skip':
                 skipped += 1
             continue
-        cab, _ = CabinetType.objects.get_or_create(
-            code=cab_code.upper(),
-            defaults={'name': cab_name or cab_code},
-        )
-        defaults = {
-            'cabinet_type': cab,
-            'name': loc_name,
-            'room': _s(r, 'room'),
-            'cabinet': _s(r, 'cabinet'),
-            'shelf': _s(r, 'shelf'),
-            'notes': _s(r, 'notes'),
-            'is_active': _parse_bool(r.get('is_active')) if r.get('is_active') not in (None, '') else True,
-        }
+        cab = None
+        if cab_code:
+            cab, _ = CabinetType.objects.get_or_create(code=cab_code.upper(), defaults={'name': cab_name or cab_code})
         if existing:
-            for k, v in defaults.items():
-                setattr(existing, k, v)
+            is_ov = mode == 'overwrite'
+            if cab:
+                existing.cabinet_type = cab
+            if loc_name:
+                existing.name = loc_name
+            for f in ('room', 'cabinet', 'shelf', 'notes'):
+                val = _s(r, f)
+                if is_ov or val:
+                    setattr(existing, f, val)
+            if r.get('is_active') not in (None, ''):
+                existing.is_active = _parse_bool(r.get('is_active'))
             existing.save()
+            touched.add(existing.id)
             updated += 1
         else:
-            Location.objects.create(lab=lab, code=loc_code, **defaults)
+            obj = Location.objects.create(
+                lab=lab, code=loc_code, cabinet_type=cab, name=loc_name,
+                room=_s(r, 'room'), cabinet=_s(r, 'cabinet'), shelf=_s(r, 'shelf'), notes=_s(r, 'notes'),
+                is_active=_parse_bool(r.get('is_active')) if r.get('is_active') not in (None, '') else True,
+            )
+            touched.add(obj.id)
             created += 1
-    return {'valid_count': len(preview), 'imported_count': created, 'updated_count': updated, 'skipped_count': skipped, 'error_count': len(errors), 'preview': preview, 'errors': errors}
+    removed = _replace_missing_records(Location, touched) if (not dry_run and not errors and replace_missing and actor.effective_sys_admin) else 0
+    return {'valid_count': len(preview), 'imported_count': created, 'updated_count': updated, 'skipped_count': skipped, 'removed_count': removed, 'error_count': len(errors), 'preview': preview, 'errors': errors}
 
 
-def _import_storage_rules_rows(rows, *, actor, dry_run, existing_mode):
-    errors, preview, created, updated, skipped = [], [], 0, 0, 0
+def _import_storage_rules_rows(rows, *, actor, dry_run, existing_mode, replace_missing=False):
+    mode = _norm_mode(existing_mode)
+    errors, preview, created, updated, skipped, touched = [], [], 0, 0, 0, set()
     valid_modes = {c[0] for c in StorageCompatibilityRule.MODE_CHOICES}
     for r in rows:
         rn = r['_row_num']
+        row_id = _parse_int_id(r.get('id'))
         sg_code, cab_code = _s(r, 'storage_group_code'), _s(r, 'cabinet_type_code')
-        mode = (_s(r, 'rule_mode') or 'warn').lower()
-        if not sg_code or not cab_code or mode not in valid_modes:
-            errors.append({'row': rn, 'error': 'storage_group_code, cabinet_type_code, and valid rule_mode (allowed/warn/block) are required.'})
+        rmode = (_s(r, 'rule_mode') or 'warn').lower()
+        if rmode not in valid_modes:
+            errors.append({'row': rn, 'error': f'Invalid rule_mode "{rmode}" (allowed: allowed/warn/block).'})
             continue
-        sg_obj = StorageGroup.objects.filter(code__iexact=sg_code).first()
-        cab_obj = CabinetType.objects.filter(code__iexact=cab_code).first()
-        existing = StorageCompatibilityRule.objects.filter(storage_group=sg_obj, cabinet_type=cab_obj).first() if (sg_obj and cab_obj) else None
-        if existing and existing_mode == 'error':
+        existing = StorageCompatibilityRule.objects.filter(pk=row_id).first() if row_id else None
+        sg_obj = StorageGroup.objects.filter(code__iexact=sg_code).first() if sg_code else None
+        cab_obj = CabinetType.objects.filter(code__iexact=cab_code).first() if cab_code else None
+        if not existing and sg_obj and cab_obj:
+            existing = StorageCompatibilityRule.objects.filter(storage_group=sg_obj, cabinet_type=cab_obj).first()
+        if not existing and (not sg_code or not cab_code):
+            errors.append({'row': rn, 'error': 'storage_group_code and cabinet_type_code are required.'})
+            continue
+        if existing and mode == 'error':
             errors.append({'row': rn, 'error': f'Rule {sg_code}+{cab_code} already exists.'})
             continue
-        action = 'skip' if (existing and existing_mode == 'skip') else ('update' if existing else 'create')
-        preview.append({'row': rn, 'action': action, 'key': f'{sg_code}+{cab_code}', 'name': mode})
+        action = 'skip' if (existing and mode == 'skip') else (mode if existing else 'create')
+        preview.append({'row': rn, 'action': action, 'key': f'{sg_code or existing.storage_group.code}+{cab_code or existing.cabinet_type.code}', 'name': rmode})
         if dry_run or action == 'skip':
+            if existing:
+                touched.add(existing.id)
             if action == 'skip':
                 skipped += 1
             continue
-        sg, _ = StorageGroup.objects.get_or_create(code=sg_code.upper(), defaults={'name': _s(r, 'storage_group_name') or sg_code})
-        cab, _ = CabinetType.objects.get_or_create(code=cab_code.upper(), defaults={'name': _s(r, 'cabinet_type_name') or cab_code})
         if existing:
-            existing.rule_mode = mode
-            existing.note = _s(r, 'note')
+            existing.rule_mode = rmode
+            if mode == 'overwrite' or _s(r, 'note'):
+                existing.note = _s(r, 'note')
             existing.save()
+            touched.add(existing.id)
             updated += 1
         else:
-            StorageCompatibilityRule.objects.create(storage_group=sg, cabinet_type=cab, rule_mode=mode, note=_s(r, 'note'))
+            sg, _ = StorageGroup.objects.get_or_create(code=sg_code.upper(), defaults={'name': _s(r, 'storage_group_name') or sg_code})
+            cab, _ = CabinetType.objects.get_or_create(code=cab_code.upper(), defaults={'name': _s(r, 'cabinet_type_name') or cab_code})
+            obj = StorageCompatibilityRule.objects.create(storage_group=sg, cabinet_type=cab, rule_mode=rmode, note=_s(r, 'note'))
+            touched.add(obj.id)
             created += 1
-    return {'valid_count': len(preview), 'imported_count': created, 'updated_count': updated, 'skipped_count': skipped, 'error_count': len(errors), 'preview': preview, 'errors': errors}
+    removed = _replace_missing_records(StorageCompatibilityRule, touched, deactivate_field=None) if (not dry_run and not errors and replace_missing and actor.effective_sys_admin) else 0
+    return {'valid_count': len(preview), 'imported_count': created, 'updated_count': updated, 'skipped_count': skipped, 'removed_count': removed, 'error_count': len(errors), 'preview': preview, 'errors': errors}
 
 
-def _import_catalogue_rows(rows, *, actor, dry_run, existing_mode):
-    errors, preview, created, updated, skipped = [], [], 0, 0, 0
+def _import_catalogue_rows(rows, *, actor, dry_run, existing_mode, replace_missing=False):
+    mode = _norm_mode(existing_mode)
+    errors, preview, created, updated, skipped, touched = [], [], 0, 0, 0, set()
     valid_types = {c[0] for c in Item.TYPE_CHOICES}
     valid_hazards = {c[0] for c in ChemicalProfile.HAZARD_CHOICES}
     for r in rows:
         rn = r['_row_num']
+        row_id = _parse_int_id(r.get('id'))
         name = _s(r, 'name')
         sku = _s(r, 'sku')
         itype = (_s(r, 'item_type') or 'chemical').lower()
-        if not name or itype not in valid_types:
-            errors.append({'row': rn, 'error': 'name and valid item_type (chemical/glassware/equipment/consumable) are required.'})
+        if itype not in valid_types:
+            errors.append({'row': rn, 'error': f'Invalid item_type "{itype}".'})
+            continue
+        existing = (
+            (Item.objects.filter(pk=row_id).first() if row_id else None)
+            or (Item.objects.filter(sku__iexact=sku).first() if sku else None)
+            or (Item.objects.filter(name__iexact=name, item_type=itype).first() if name else None)
+        )
+        if not existing and not name:
+            errors.append({'row': rn, 'error': 'name is required for new catalogue items.'})
             continue
         try:
-            reorder = Decimal(_s(r, 'reorder_level') or '0')
+            reorder = Decimal(_s(r, 'reorder_level')) if _s(r, 'reorder_level') else None
             mw = Decimal(_s(r, 'molecular_weight')) if _s(r, 'molecular_weight') else None
             density = Decimal(_s(r, 'density_g_per_ml')) if _s(r, 'density_g_per_ml') else None
             sds_date = _parse_date(r.get('sds_revision_date'))
         except (InvalidOperation, ValueError):
             errors.append({'row': rn, 'error': 'Invalid numeric or date value.'})
             continue
-        existing = Item.objects.filter(sku=sku).first() if sku else Item.objects.filter(name__iexact=name, item_type=itype).first()
-        if existing and existing_mode == 'error':
-            errors.append({'row': rn, 'error': f'Item "{sku or name}" already exists.'})
+        if existing and mode == 'error':
+            errors.append({'row': rn, 'error': f'Item "{existing.sku}" already exists.'})
             continue
-        action = 'skip' if (existing and existing_mode == 'skip') else ('update' if existing else 'create')
-        preview.append({'row': rn, 'action': action, 'key': sku or '(auto)', 'name': name})
+        action = 'skip' if (existing and mode == 'skip') else (mode if existing else 'create')
+        preview.append({'row': rn, 'action': action, 'key': (existing.sku if existing else (sku or '(auto)')), 'name': name or (existing.name if existing else '')})
         if dry_run or action == 'skip':
+            if existing:
+                touched.add(existing.id)
             if action == 'skip':
                 skipped += 1
             continue
-        defaults = {
-            'name': name,
-            'item_type': itype,
-            'category': _s(r, 'category') or 'Other',
-            'default_unit': _s(r, 'default_unit') or 'mL',
-            'reorder_level': reorder,
-            'description': _s(r, 'description'),
-            'is_active': _parse_bool(r.get('is_active')) if r.get('is_active') not in (None, '') else True,
-        }
         if existing:
-            for k, v in defaults.items():
-                setattr(existing, k, v)
+            is_ov = mode == 'overwrite'
+            if name:
+                existing.name = name
+            if _s(r, 'category') or is_ov:
+                existing.category = _s(r, 'category') or 'Other'
+            if _s(r, 'default_unit'):
+                existing.default_unit = _s(r, 'default_unit')
+            if reorder is not None:
+                existing.reorder_level = reorder
+            elif is_ov:
+                existing.reorder_level = Decimal('0')
+            if _s(r, 'description') or is_ov:
+                existing.description = _s(r, 'description')
+            if r.get('is_active') not in (None, ''):
+                existing.is_active = _parse_bool(r.get('is_active'))
+            # Always preserve existing SKU on edit/merge/overwrite
             existing.save()
             item = existing
+            touched.add(item.id)
             updated += 1
         else:
-            item = Item.objects.create(sku=sku, **defaults)
+            item = Item.objects.create(
+                sku=sku,  # blank auto-generates CHEM-XXXXX / GLAS-XXXXX
+                name=name,
+                item_type=itype,
+                category=_s(r, 'category') or 'Other',
+                default_unit=_s(r, 'default_unit') or 'mL',
+                reorder_level=reorder if reorder is not None else Decimal('0'),
+                description=_s(r, 'description'),
+                is_active=_parse_bool(r.get('is_active')) if r.get('is_active') not in (None, '') else True,
+            )
+            touched.add(item.id)
             created += 1
-        if itype == Item.TYPE_CHEMICAL:
+
+        if item.item_type == Item.TYPE_CHEMICAL:
+            is_ov = bool(existing and mode == 'overwrite')
             sg_code = _s(r, 'storage_group_code')
             sg = StorageGroup.objects.filter(code__iexact=sg_code).first() if sg_code else None
-            haz = (_s(r, 'hazard_level') or 'low').lower()
             prof, _ = ChemicalProfile.objects.get_or_create(item=item)
-            prof.cas_number = _s(r, 'cas_number')
-            prof.formula = _s(r, 'formula')
-            prof.molecular_weight = mw
-            prof.physical_state = (_s(r, 'physical_state') or 'liquid').lower()
-            prof.density_g_per_ml = density
-            prof.hazard_level = haz if haz in valid_hazards else ChemicalProfile.HAZARD_LOW
-            prof.signal_word = _s(r, 'signal_word') or ChemicalProfile.SIGNAL_NONE
-            prof.ghs_pictograms = [x.strip() for x in _s(r, 'ghs_pictograms').split(',') if x.strip()]
-            prof.h_statements = _s(r, 'h_statements')
-            prof.p_statements = _s(r, 'p_statements')
-            prof.safety_notes = _s(r, 'safety_notes')
-            prof.storage_group = sg
-            prof.is_controlled = _parse_bool(r.get('is_controlled'))
-            prof.regulation_category = _s(r, 'regulation_category')
-            prof.sds_url = _s(r, 'sds_url')
-            prof.sds_revision_date = sds_date
+            for f in ('cas_number', 'formula', 'h_statements', 'p_statements', 'safety_notes', 'regulation_category', 'sds_url'):
+                val = _s(r, f)
+                if is_ov or val:
+                    setattr(prof, f, val)
+            if mw is not None or is_ov:
+                prof.molecular_weight = mw
+            if density is not None or is_ov:
+                prof.density_g_per_ml = density
+            if _s(r, 'physical_state') or is_ov:
+                prof.physical_state = (_s(r, 'physical_state') or 'liquid').lower()
+            haz = _s(r, 'hazard_level').lower()
+            if haz in valid_hazards:
+                prof.hazard_level = haz
+            elif is_ov:
+                prof.hazard_level = ChemicalProfile.HAZARD_LOW
+            if _s(r, 'signal_word') or is_ov:
+                prof.signal_word = _s(r, 'signal_word') or ChemicalProfile.SIGNAL_NONE
+            if _s(r, 'ghs_pictograms') or is_ov:
+                prof.ghs_pictograms = [x.strip() for x in _s(r, 'ghs_pictograms').split(',') if x.strip()]
+            if sg_code or is_ov:
+                prof.storage_group = sg
+            if r.get('is_controlled') not in (None, ''):
+                prof.is_controlled = _parse_bool(r.get('is_controlled'))
+            if sds_date is not None or is_ov:
+                prof.sds_revision_date = sds_date
             prof.save()
-    return {'valid_count': len(preview), 'imported_count': created, 'updated_count': updated, 'skipped_count': skipped, 'error_count': len(errors), 'preview': preview, 'errors': errors}
+    removed = _replace_missing_records(Item, touched) if (not dry_run and not errors and replace_missing and actor.effective_sys_admin) else 0
+    return {'valid_count': len(preview), 'imported_count': created, 'updated_count': updated, 'skipped_count': skipped, 'removed_count': removed, 'error_count': len(errors), 'preview': preview, 'errors': errors}
 
 
-def _import_equipment_rows(rows, *, actor, dry_run, existing_mode):
-    errors, preview, created, updated, skipped = [], [], 0, 0, 0
+def _import_equipment_rows(rows, *, actor, dry_run, existing_mode, replace_missing=False):
+    mode = _norm_mode(existing_mode)
+    errors, preview, created, updated, skipped, touched = [], [], 0, 0, 0, set()
     allowed_labs = None if (actor.effective_sys_admin or actor.is_chemist) else set(actor.managed_lab_ids([LabRole.ROLE_TECHNICAL_OFFICER]))
     valid_statuses = {c[0] for c in EquipmentAsset.STATUS_CHOICES}
     for r in rows:
         rn = r['_row_num']
+        row_id = _parse_int_id(r.get('id'))
         tag, item_name, lab_code = _s(r, 'asset_tag'), _s(r, 'item_name'), _s(r, 'lab_code')
-        if not tag or not item_name or not lab_code:
-            errors.append({'row': rn, 'error': 'asset_tag, item_name, and lab_code are required.'})
-            continue
-        lab = Lab.objects.filter(code__iexact=lab_code).first()
+        existing = (EquipmentAsset.objects.select_related('lab', 'item').filter(pk=row_id).first() if row_id else None) or (EquipmentAsset.objects.filter(asset_tag__iexact=tag).first() if tag else None)
+        lab = Lab.objects.filter(code__iexact=lab_code).first() if lab_code else (existing.lab if existing else None)
         if not lab:
-            errors.append({'row': rn, 'error': f'Unknown lab_code "{lab_code}".'})
+            errors.append({'row': rn, 'error': f'Unknown or missing lab_code "{lab_code}".'})
             continue
         if allowed_labs is not None and lab.id not in allowed_labs:
             errors.append({'row': rn, 'error': f'No permission to import equipment into lab "{lab.code}".'})
+            continue
+        if not existing and (not tag or not item_name):
+            errors.append({'row': rn, 'error': 'asset_tag, item_name, and lab_code are required for new equipment.'})
             continue
         loc = Location.objects.filter(lab=lab, code__iexact=_s(r, 'location_code')).first() if _s(r, 'location_code') else None
         try:
@@ -764,57 +874,85 @@ def _import_equipment_rows(rows, *, actor, dry_run, existing_mode):
         except ValueError:
             errors.append({'row': rn, 'error': 'Invalid calibration date format (YYYY-MM-DD).'})
             continue
-        existing = EquipmentAsset.objects.filter(asset_tag__iexact=tag).first()
-        if existing and existing_mode == 'error':
-            errors.append({'row': rn, 'error': f'Equipment "{tag}" already exists.'})
+        if existing and mode == 'error':
+            errors.append({'row': rn, 'error': f'Equipment "{existing.asset_tag}" already exists.'})
             continue
-        action = 'skip' if (existing and existing_mode == 'skip') else ('update' if existing else 'create')
-        preview.append({'row': rn, 'action': action, 'key': tag, 'name': item_name})
+        action = 'skip' if (existing and mode == 'skip') else (mode if existing else 'create')
+        preview.append({'row': rn, 'action': action, 'key': tag or existing.asset_tag, 'name': item_name or existing.item.name})
         if dry_run or action == 'skip':
+            if existing:
+                touched.add(existing.id)
             if action == 'skip':
                 skipped += 1
             continue
+        item = existing.item if existing else None
         sku = _s(r, 'item_sku')
-        itype = (_s(r, 'item_type') or 'equipment').lower()
-        item = (Item.objects.filter(sku=sku).first() if sku else None) or Item.objects.filter(name__iexact=item_name).first()
+        if sku:
+            item = Item.objects.filter(sku__iexact=sku).first() or item
         if not item:
-            item = Item.objects.create(sku=sku, name=item_name, item_type=itype if itype in ('equipment', 'glassware') else 'equipment', default_unit='units')
-        st = (_s(r, 'status') or 'available').lower()
-        defaults = {
-            'item': item,
-            'serial_number': _s(r, 'serial_number'),
-            'lab': lab,
-            'location': loc,
-            'status': st if st in valid_statuses else EquipmentAsset.STATUS_AVAILABLE,
-            'last_calibrated_date': last_cal,
-            'calibration_due_date': due_cal,
-            'maintenance_notes': _s(r, 'maintenance_notes'),
-        }
+            item = Item.objects.filter(name__iexact=item_name).first()
+        if not item:
+            itype = (_s(r, 'item_type') or 'equipment').lower()
+            item = Item.objects.create(
+                sku=sku,
+                name=item_name,
+                item_type=itype if itype in (Item.TYPE_EQUIPMENT, Item.TYPE_GLASSWARE) else Item.TYPE_EQUIPMENT,
+                default_unit='pcs',
+            )
+        st = (_s(r, 'status') or '').lower()
         if existing:
-            for k, v in defaults.items():
-                setattr(existing, k, v)
+            is_ov = mode == 'overwrite'
+            existing.item = item
+            existing.lab = lab
+            if loc or is_ov:
+                existing.location = loc
+            if _s(r, 'serial_number') or is_ov:
+                existing.serial_number = _s(r, 'serial_number')
+            if st in valid_statuses:
+                existing.status = st
+            if last_cal is not None or is_ov:
+                existing.last_calibrated_date = last_cal
+            if due_cal is not None or is_ov:
+                existing.calibration_due_date = due_cal
+            if _s(r, 'maintenance_notes') or is_ov:
+                existing.maintenance_notes = _s(r, 'maintenance_notes')
             existing.save()
+            touched.add(existing.id)
             updated += 1
         else:
-            EquipmentAsset.objects.create(asset_tag=tag, **defaults)
+            obj = EquipmentAsset.objects.create(
+                asset_tag=tag, item=item, serial_number=_s(r, 'serial_number'), lab=lab, location=loc,
+                status=st if st in valid_statuses else EquipmentAsset.STATUS_AVAILABLE,
+                last_calibrated_date=last_cal, calibration_due_date=due_cal,
+                maintenance_notes=_s(r, 'maintenance_notes'),
+            )
+            touched.add(obj.id)
             created += 1
-    return {'valid_count': len(preview), 'imported_count': created, 'updated_count': updated, 'skipped_count': skipped, 'error_count': len(errors), 'preview': preview, 'errors': errors}
+    removed = _replace_missing_records(EquipmentAsset, touched, deactivate_field=None) if (not dry_run and not errors and replace_missing and actor.effective_sys_admin) else 0
+    return {'valid_count': len(preview), 'imported_count': created, 'updated_count': updated, 'skipped_count': skipped, 'removed_count': removed, 'error_count': len(errors), 'preview': preview, 'errors': errors}
 
 
-def _import_users_rows(rows, *, actor, dry_run, existing_mode):
-    errors, preview, created, updated, skipped = [], [], 0, 0, 0
+def _import_users_rows(rows, *, actor, dry_run, existing_mode, replace_missing=False):
+    mode = _norm_mode(existing_mode)
+    errors, preview, created, updated, skipped, touched = [], [], 0, 0, 0, set()
     created_credentials = []
     for r in rows:
         rn = r['_row_num']
+        row_id = _parse_int_id(r.get('id'))
         email = _s(r, 'email').lower()
         username = _s(r, 'username')
-        if not email:
-            errors.append({'row': rn, 'error': 'email is required.'})
+        existing = (
+            (User.objects.filter(pk=row_id).first() if row_id else None)
+            or (User.objects.filter(username__iexact=username).first() if username else None)
+            or (User.objects.filter(email__iexact=email).first() if email else None)
+        )
+        if not existing and not email:
+            errors.append({'row': rn, 'error': 'email is required for new users.'})
             continue
-        is_student = _parse_bool(r.get('is_student')) if r.get('is_student') not in (None, '') else True
-        is_chemist = _parse_bool(r.get('is_chemist'))
-        is_academic = _parse_bool(r.get('is_academic_staff'))
-        is_sys_admin = _parse_bool(r.get('is_sys_admin'))
+        is_student = _parse_bool(r.get('is_student')) if r.get('is_student') not in (None, '') else (existing.is_student if existing else True)
+        is_chemist = _parse_bool(r.get('is_chemist')) if r.get('is_chemist') not in (None, '') else (existing.is_chemist if existing else False)
+        is_academic = _parse_bool(r.get('is_academic_staff')) if r.get('is_academic_staff') not in (None, '') else (existing.is_academic_staff if existing else False)
+        is_sys_admin = _parse_bool(r.get('is_sys_admin')) if r.get('is_sys_admin') not in (None, '') else (existing.is_sys_admin if existing else False)
         lab_roles_raw = _s(r, 'lab_roles')
 
         if not actor.effective_sys_admin and (is_chemist or is_academic or is_sys_admin or lab_roles_raw):
@@ -829,34 +967,43 @@ def _import_users_rows(rows, *, actor, dry_run, existing_mode):
                     errors.append({'row': rn, 'error': msg})
                 continue
 
-        existing = (User.objects.filter(username__iexact=username).first() if username else None) or User.objects.filter(email__iexact=email).first()
-        if existing and existing_mode == 'error':
-            errors.append({'row': rn, 'error': f'User "{username or email}" already exists.'})
+        if existing and mode == 'error':
+            errors.append({'row': rn, 'error': f'User "{existing.username}" already exists.'})
             continue
-        action = 'skip' if (existing and existing_mode == 'skip') else ('update' if existing else 'create')
-        display_name = f"{_s(r, 'first_name')} {_s(r, 'last_name')}".strip() or username or email
-        preview.append({'row': rn, 'action': action, 'key': username or email, 'name': display_name})
+        action = 'skip' if (existing and mode == 'skip') else (mode if existing else 'create')
+        display_name = f"{_s(r, 'first_name')} {_s(r, 'last_name')}".strip() or username or email or (existing.username if existing else '')
+        preview.append({'row': rn, 'action': action, 'key': username or email or (existing.username if existing else ''), 'name': display_name})
         if dry_run or action == 'skip':
+            if existing:
+                touched.add(existing.id)
             if action == 'skip':
                 skipped += 1
             continue
 
         if existing:
+            is_ov = mode == 'overwrite'
             before_state = snapshot_user_state(existing)
-            existing.first_name = _s(r, 'first_name')
-            existing.last_name = _s(r, 'last_name')
-            existing.student_or_staff_id = _s(r, 'student_or_staff_id')
-            existing.phone = _s(r, 'phone')
-            existing.department = _s(r, 'department') or 'DMSE'
+            for f in ('first_name', 'last_name', 'student_or_staff_id', 'phone'):
+                val = _s(r, f)
+                if is_ov or val:
+                    setattr(existing, f, val)
+            if _s(r, 'department') or is_ov:
+                existing.department = _s(r, 'department') or 'DMSE'
             if actor.effective_sys_admin:
-                existing.is_active = _parse_bool(r.get('is_active')) if r.get('is_active') not in (None, '') else True
+                if r.get('is_active') not in (None, ''):
+                    existing.is_active = _parse_bool(r.get('is_active'))
                 existing.is_student = is_student
                 existing.is_chemist = is_chemist
                 existing.is_academic_staff = is_academic
                 existing.is_sys_admin = is_sys_admin
             existing.save()
             user_obj = existing
-            if actor.effective_sys_admin and lab_pairs:
+            if actor.effective_sys_admin and (lab_roles_raw or is_ov):
+                if is_ov:
+                    desired = {(lab.id, rname) for lab, rname in lab_pairs}
+                    for elr in list(user_obj.lab_roles.all()):
+                        if (elr.lab_id, elr.role) not in desired:
+                            elr.delete()
                 for lab, rname in lab_pairs:
                     LabRole.objects.get_or_create(user=user_obj, lab=lab, role=rname, defaults={'created_by': actor})
             record_user_diff_audit(
@@ -866,6 +1013,7 @@ def _import_users_rows(rows, *, actor, dry_run, existing_mode):
                 actor=actor,
                 source=AccountAuditLog.SOURCE_DATA_EXCHANGE,
             )
+            touched.add(user_obj.id)
             updated += 1
         else:
             uname = generate_unique_username(preferred=username, email=email, student_id=_s(r, 'student_or_staff_id'), full_name=display_name)
@@ -902,6 +1050,7 @@ def _import_users_rows(rows, *, actor, dry_run, existing_mode):
                     'lab_roles': {'from': None, 'to': state['lab_roles']},
                 },
             )
+            touched.add(user_obj.id)
             created += 1
             created_credentials.append({
                 'user_id': user_obj.id,
@@ -912,11 +1061,13 @@ def _import_users_rows(rows, *, actor, dry_run, existing_mode):
                 'temporary_password': temp_pw,
             })
 
+    removed = _replace_missing_records(User, touched, exclude_pks={actor.pk}) if (not dry_run and not errors and replace_missing and actor.effective_sys_admin) else 0
     return {
         'valid_count': len(preview),
         'imported_count': created,
         'updated_count': updated,
         'skipped_count': skipped,
+        'removed_count': removed,
         'error_count': len(errors),
         'preview': preview,
         'errors': errors,
@@ -934,21 +1085,22 @@ _ROW_IMPORTERS = {
 }
 
 
-def import_entity_file(file_obj, *, entity_key: str, filename: str, actor, dry_run: bool = False, existing_mode: str = 'skip') -> dict:
+def import_entity_file(file_obj, *, entity_key: str, filename: str, actor, dry_run: bool = False, existing_mode: str = 'merge', replace_missing: bool = False) -> dict:
     if entity_key == 'containers':
-        return import_inventory_file(file_obj, filename=filename, actor=actor, dry_run=dry_run, existing_mode=existing_mode)
+        return import_inventory_file(file_obj, filename=filename, actor=actor, dry_run=dry_run, existing_mode=existing_mode, replace_missing=replace_missing)
     rows, init_errors = _read_rows(file_obj, filename)
     if init_errors:
-        return {'valid_count': 0, 'imported_count': 0, 'updated_count': 0, 'skipped_count': 0, 'error_count': len(init_errors), 'preview': [], 'errors': init_errors}
+        return {'valid_count': 0, 'imported_count': 0, 'updated_count': 0, 'skipped_count': 0, 'removed_count': 0, 'error_count': len(init_errors), 'preview': [], 'errors': init_errors}
     importer = _ROW_IMPORTERS[entity_key]
     if dry_run:
-        return importer(rows, actor=actor, dry_run=True, existing_mode=existing_mode)
+        return importer(rows, actor=actor, dry_run=True, existing_mode=existing_mode, replace_missing=replace_missing)
     with transaction.atomic():
-        res = importer(rows, actor=actor, dry_run=False, existing_mode=existing_mode)
+        res = importer(rows, actor=actor, dry_run=False, existing_mode=existing_mode, replace_missing=replace_missing)
         if res['error_count']:
             transaction.set_rollback(True)
             res['imported_count'] = 0
             res['updated_count'] = 0
+            res['removed_count'] = 0
             res['created_credentials'] = []
         return res
 
@@ -968,7 +1120,7 @@ def _read_xlsx_sheet_rows(ws) -> list[dict]:
     return out
 
 
-def import_combined_workbook(file_obj, *, actor, dry_run: bool = False, existing_mode: str = 'skip') -> dict:
+def import_combined_workbook(file_obj, *, actor, dry_run: bool = False, existing_mode: str = 'merge', replace_missing: bool = False) -> dict:
     raw = file_obj.read()
     wb = openpyxl.load_workbook(io.BytesIO(raw), data_only=True)
     sheet_map = {name.strip().lower(): wb[name] for name in wb.sheetnames}
@@ -979,9 +1131,10 @@ def import_combined_workbook(file_obj, *, actor, dry_run: bool = False, existing
     total_imported = 0
     total_updated = 0
     total_skipped = 0
+    total_removed = 0
 
-    def _run_sheets(effective_dry_run: bool = False):
-        nonlocal total_errors, total_imported, total_updated, total_skipped
+    def _run_sheets():
+        nonlocal total_errors, total_imported, total_updated, total_skipped, total_removed
         for spec in ENTITY_SPECS:
             if not spec['importable']:
                 continue
@@ -994,7 +1147,7 @@ def import_combined_workbook(file_obj, *, actor, dry_run: bool = False, existing
                     'sheet': spec['sheet'],
                     'error_count': 1,
                     'errors': [{'row': 0, 'error': f'Permission denied for entity "{spec["key"]}".'}],
-                    'valid_count': 0, 'imported_count': 0, 'updated_count': 0, 'skipped_count': 0,
+                    'valid_count': 0, 'imported_count': 0, 'updated_count': 0, 'skipped_count': 0, 'removed_count': 0,
                 })
                 total_errors += 1
                 continue
@@ -1006,15 +1159,23 @@ def import_combined_workbook(file_obj, *, actor, dry_run: bool = False, existing
                 sub_buf = io.BytesIO()
                 sub_wb.save(sub_buf)
                 sub_buf.seek(0)
-                res = import_inventory_file(sub_buf, filename='containers.xlsx', actor=actor, dry_run=effective_dry_run, existing_mode=existing_mode)
+                res = import_inventory_file(
+                    sub_buf, filename='containers.xlsx', actor=actor,
+                    dry_run=False, existing_mode=existing_mode,
+                    replace_missing=(replace_missing and not dry_run),
+                )
             else:
                 rows = _read_xlsx_sheet_rows(ws)
-                res = _ROW_IMPORTERS[spec['key']](rows, actor=actor, dry_run=effective_dry_run, existing_mode=existing_mode)
+                res = _ROW_IMPORTERS[spec['key']](
+                    rows, actor=actor, dry_run=False, existing_mode=existing_mode,
+                    replace_missing=(replace_missing and not dry_run),
+                )
 
             total_errors += res.get('error_count', 0)
             total_imported += res.get('imported_count', 0)
             total_updated += res.get('updated_count', 0)
             total_skipped += res.get('skipped_count', 0)
+            total_removed += res.get('removed_count', 0)
             if not dry_run and res.get('created_credentials'):
                 all_credentials.extend(res['created_credentials'])
             sheets_summary.append({
@@ -1024,20 +1185,20 @@ def import_combined_workbook(file_obj, *, actor, dry_run: bool = False, existing
                 'imported_count': res.get('imported_count', 0),
                 'updated_count': res.get('updated_count', 0),
                 'skipped_count': res.get('skipped_count', 0),
+                'removed_count': res.get('removed_count', 0),
                 'error_count': res.get('error_count', 0),
                 'errors': res.get('errors', []),
             })
 
     with transaction.atomic():
-        # Execute sheets in dependency order inside an atomic block so combined dry-runs
-        # validate cross-sheet foreign keys (e.g. Locations -> Labs) accurately, then roll back.
-        _run_sheets(effective_dry_run=False)
+        _run_sheets()
         if dry_run or total_errors > 0:
             transaction.set_rollback(True)
             all_credentials.clear()
             if total_errors > 0:
                 total_imported = 0
                 total_updated = 0
+                total_removed = 0
 
     return {
         'dry_run': dry_run,
@@ -1045,6 +1206,7 @@ def import_combined_workbook(file_obj, *, actor, dry_run: bool = False, existing
         'imported_count': total_imported,
         'updated_count': total_updated,
         'skipped_count': total_skipped,
+        'removed_count': total_removed,
         'error_count': total_errors,
         'sheets': sheets_summary,
         'created_credentials': all_credentials,

@@ -33,6 +33,7 @@ const routes = [
       { path: 'qr-labels', name: 'qr-labels', component: () => import('../pages/QRLabelsPage.vue'), meta: { title: 'QR Label Studio' } },
       { path: 'catalogue', name: 'catalogue', component: () => import('../pages/CataloguePage.vue'), meta: { title: 'Chemical Catalogue', allowGuest: true } },
       { path: 'import', name: 'import', component: () => import('../pages/ImportPage.vue'), meta: { title: 'Import & Export Hub' } },
+      { path: 'duplicates', name: 'duplicates', component: () => import('../pages/DuplicatesPage.vue'), meta: { title: 'Duplicate Finder & Merge' } },
       { path: 'compliance', name: 'compliance', component: () => import('../pages/CompliancePage.vue'), meta: { title: 'Compliance & Audits' } },
       { path: 'dashboard', name: 'dashboard', component: () => import('../pages/DashboardPage.vue'), meta: { title: 'Department Dashboard' } },
       { path: 'equipment', name: 'equipment', component: () => import('../pages/EquipmentPage.vue'), meta: { title: 'Equipment Assets', allowGuest: true } },

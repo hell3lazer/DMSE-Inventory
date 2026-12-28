@@ -9,6 +9,8 @@ from .data_exchange_views import (
 )
 from .views import (
     ContainerViewSet,
+    DuplicatesMergeView,
+    DuplicatesView,
     InventoryExportView,
     InventoryImportTemplateView,
     InventoryImportView,
@@ -35,5 +37,7 @@ urlpatterns = [
     path('data-exchange/template/', DataExchangeTemplateView.as_view(), name='data-exchange-template'),
     path('data-exchange/import/', DataExchangeImportView.as_view(), name='data-exchange-import'),
     path('data-exchange/export/', DataExchangeExportView.as_view(), name='data-exchange-export'),
+    path('duplicates/', DuplicatesView.as_view(), name='duplicates-list'),
+    path('duplicates/merge/', DuplicatesMergeView.as_view(), name='duplicates-merge'),
     path('', include(router.urls)),
 ]

@@ -2,11 +2,9 @@ import io
 
 import segno
 from django.conf import settings
-from reportlab.graphics.shapes import Drawing
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.units import mm
 from reportlab.pdfgen import canvas
-from reportlab.graphics import renderPDF
 
 LABEL_PRESETS = {
     # Avery L7160: 21 labels per A4 sheet (3 columns x 7 rows), 63.5mm x 38.1mm
@@ -34,18 +32,30 @@ LABEL_PRESETS = {
 }
 
 
-def build_qr_url(qr_token: str, request=None) -> str:
+def build_qr_url(container_or_token, request=None) -> str:
+    """
+    Build the canonical QR URL bound to container_code: <BASE_URL>/q/<container_code>.
+    If a Container has a preserved custom_qr_url from import, return that verbatim.
+    """
+    if hasattr(container_or_token, 'container_code'):
+        custom = (getattr(container_or_token, 'custom_qr_url', '') or '').strip()
+        if custom:
+            return custom
+        code_or_token = container_or_token.container_code or container_or_token.qr_token
+    else:
+        code_or_token = str(container_or_token or '').strip()
+
     configured = (getattr(settings, 'PUBLIC_BASE_URL', '') or '').strip().rstrip('/')
     if configured:
-        return f'{configured}/q/{qr_token}'
+        return f'{configured}/q/{code_or_token}'
     if request is not None:
-        return request.build_absolute_uri(f'/q/{qr_token}')
-    return f'http://localhost:8000/q/{qr_token}'
+        return request.build_absolute_uri(f'/q/{code_or_token}')
+    return f'http://localhost:8000/q/{code_or_token}'
 
 
-def render_container_qr_svg(qr_token: str, request=None) -> bytes:
+def render_container_qr_svg(container_or_token, request=None) -> bytes:
     """Render an on-screen SVG QR code pointing to the bottle card URL."""
-    qr = segno.make(build_qr_url(qr_token, request=request), error='M')
+    qr = segno.make(build_qr_url(container_or_token, request=request), error='M')
     buf = io.BytesIO()
     qr.save(buf, kind='svg', scale=5, border=2, xmldecl=False)
     return buf.getvalue()
@@ -75,7 +85,10 @@ def render_container_labels_pdf(
     show_grid: bool = True,
     request=None,
 ) -> bytes:
-    """Render an A4 sticker-sheet PDF of bottle QR labels with optional start_offset."""
+    """
+    Render an A4 sticker-sheet PDF of bottle QR labels.
+    The container_code is displayed bold and centered directly above the QR code.
+    """
     cfg = LABEL_PRESETS.get(preset, LABEL_PRESETS['avery_l7160'])
     cols = cfg['cols']
     rows = cfg['rows']
@@ -112,36 +125,45 @@ def render_container_labels_pdf(
             c.roundRect(x, y, label_w, label_h, 1.5 * mm)
             c.restoreState()
 
-        qr_size = min(label_h - 6 * mm, 24 * mm)
-        qr_x = x + 2.5 * mm
-        qr_y = y + (label_h - qr_size) / 2.0
-        _draw_qr_matrix(c, build_qr_url(container.qr_token, request=request), qr_x, qr_y, qr_size)
+        # QR block with bold container_code printed directly ABOVE the QR square
+        is_large = preset != 'avery_l7160'
+        qr_size = 31 * mm if is_large else 22.5 * mm
+        qr_x = x + 2.8 * mm
+        qr_y = y + (4.5 * mm if is_large else 3.2 * mm)
 
-        text_x = qr_x + qr_size + 2.5 * mm
-        max_chars = 22 if preset == 'avery_l7160' else 32
+        code_font_size = 9.0 if is_large else 7.2
+        c.setFont('Helvetica-Bold', code_font_size)
+        c.drawCentredString(qr_x + qr_size / 2.0, qr_y + qr_size + 1.8 * mm, container.container_code)
+        _draw_qr_matrix(c, build_qr_url(container, request=request), qr_x, qr_y, qr_size)
 
-        c.setFont('Helvetica-Bold', 8.5)
-        c.drawString(text_x, y_top - 5.5 * mm, container.container_code[:max_chars])
+        text_x = qr_x + qr_size + 3.0 * mm
+        max_chars = 28 if is_large else 20
 
-        c.setFont('Helvetica-Bold', 7.5)
-        c.drawString(text_x, y_top - 10.5 * mm, container.item.name[:max_chars])
+        c.setFont('Helvetica-Bold', 9.0 if is_large else 7.6)
+        c.drawString(text_x, y_top - (9.5 * mm if is_large else 8.0 * mm), container.item.name[:max_chars])
 
-        c.setFont('Helvetica', 6.8)
-        c.drawString(text_x, y_top - 15.0 * mm, f'Lab: {container.lab.code}')
+        c.setFont('Helvetica', 8.0 if is_large else 6.6)
+        c.drawString(text_x, y_top - (15.0 * mm if is_large else 12.6 * mm), f'Lab: {container.lab.code}')
+
+        if container.location:
+            c.drawString(text_x, y_top - (20.0 * mm if is_large else 16.8 * mm), f'Loc: {container.location.code[:max_chars]}')
+            exp_y = y_top - (25.0 * mm if is_large else 21.0 * mm)
+        else:
+            exp_y = y_top - (20.0 * mm if is_large else 16.8 * mm)
 
         exp_str = container.expiry_date.isoformat() if container.expiry_date else 'No expiry'
-        c.drawString(text_x, y_top - 19.2 * mm, f'Exp: {exp_str}')
+        c.drawString(text_x, exp_y, f'Exp: {exp_str}')
 
         profile = getattr(container.item, 'chemical_profile', None)
         if profile:
             ghs = ', '.join(profile.ghs_pictograms[:3]) if profile.ghs_pictograms else profile.hazard_level
-            c.drawString(text_x, y_top - 23.4 * mm, f'GHS: {ghs[:max_chars]}')
+            c.drawString(text_x, exp_y - (5.0 * mm if is_large else 4.2 * mm), f'GHS: {ghs[:max_chars]}')
             if profile.is_controlled:
-                c.setFont('Helvetica-Bold', 6.5)
-                c.drawString(text_x, y_top - 27.6 * mm, 'CONTROLLED SUBSTANCE')
+                c.setFont('Helvetica-Bold', 7.2 if is_large else 6.0)
+                c.drawString(text_x, exp_y - (10.0 * mm if is_large else 8.4 * mm), 'CONTROLLED')
 
-        c.setFont('Helvetica', 6.0)
-        c.drawString(text_x, y + 2.5 * mm, f'{container.initial_quantity:g} {container.unit} | v{container.qr_version}')
+        c.setFont('Helvetica', 7.2 if is_large else 6.0)
+        c.drawString(text_x, y + (4.2 * mm if is_large else 3.0 * mm), f'{container.initial_quantity:g} {container.unit}')
 
     c.save()
     return buffer.getvalue()

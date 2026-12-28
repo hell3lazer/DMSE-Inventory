@@ -13,7 +13,7 @@ from .models import (
     StorageGroup,
     Supplier,
 )
-from .services import receive_container
+from .services import check_storage_compatibility, receive_container
 
 
 class StorageGroupSerializer(serializers.ModelSerializer):
@@ -79,6 +79,7 @@ class ChemicalProfileSerializer(serializers.ModelSerializer):
 
 
 class ItemSerializer(serializers.ModelSerializer):
+    sku = serializers.CharField(max_length=64, required=False, allow_blank=True, default='')
     chemical_profile = ChemicalProfileSerializer(required=False)
 
     class Meta:
@@ -99,6 +100,17 @@ class ItemSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ['id', 'created_at', 'updated_at']
 
+    def validate_sku(self, value):
+        v = (value or '').strip()
+        if not v:
+            return ''
+        qs = Item.objects.filter(sku__iexact=v)
+        if self.instance:
+            qs = qs.exclude(pk=self.instance.pk)
+        if qs.exists():
+            raise serializers.ValidationError(f'SKU "{v}" is already in use.')
+        return v
+
     @transaction.atomic
     def create(self, validated_data):
         profile_data = validated_data.pop('chemical_profile', None)
@@ -110,6 +122,9 @@ class ItemSerializer(serializers.ModelSerializer):
     @transaction.atomic
     def update(self, instance, validated_data):
         profile_data = validated_data.pop('chemical_profile', None)
+        # Preserve existing SKU when omitted or blank during edit
+        if 'sku' in validated_data and not validated_data['sku']:
+            validated_data.pop('sku')
         for attr, val in validated_data.items():
             setattr(instance, attr, val)
         instance.save()
@@ -141,9 +156,8 @@ class ContainerSerializer(serializers.ModelSerializer):
             'id',
             'container_code',
             'qr_token',
-            'qr_version',
-            'qr_voided_at',
             'qr_url',
+            'custom_qr_url',
             'item',
             'item_name',
             'item_type',
@@ -174,16 +188,15 @@ class ContainerSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = [
             'id',
+            'container_code',
             'qr_token',
-            'qr_version',
-            'qr_voided_at',
             'current_quantity',
             'created_at',
             'updated_at',
         ]
 
     def get_qr_url(self, obj):
-        return build_qr_url(obj.qr_token, request=self.context.get('request'))
+        return build_qr_url(obj, request=self.context.get('request'))
 
     def get_active_checkout(self, obj):
         checkout = (
@@ -214,6 +227,38 @@ class ContainerSerializer(serializers.ModelSerializer):
         }
 
 
+class ContainerUpdateSerializer(serializers.ModelSerializer):
+    """Editable container metadata while preserving container_code and QR binding."""
+
+    class Meta:
+        model = Container
+        fields = [
+            'location',
+            'supplier',
+            'lot_number',
+            'catalog_number',
+            'received_date',
+            'opened_date',
+            'expiry_date',
+            'status',
+            'custom_qr_url',
+            'notes',
+        ]
+
+    def validate(self, attrs):
+        instance: Container = self.instance
+        new_loc = attrs.get('location', instance.location)
+        if new_loc and new_loc.lab_id != instance.lab_id:
+            raise serializers.ValidationError({'location': 'Location must belong to the container\'s lab. Use Transfer to move between labs.'})
+        if new_loc:
+            try:
+                compat = check_storage_compatibility(instance.item, new_loc)
+                self._storage_warning = compat.get('warning')
+            except DjangoValidationError as exc:
+                raise serializers.ValidationError({'location': exc.messages if hasattr(exc, 'messages') else str(exc)})
+        return attrs
+
+
 class ContainerReceiveSerializer(serializers.Serializer):
     item = serializers.PrimaryKeyRelatedField(queryset=Item.objects.all())
     lab = serializers.PrimaryKeyRelatedField(queryset=Container._meta.get_field('lab').related_model.objects.all())
@@ -228,6 +273,7 @@ class ContainerReceiveSerializer(serializers.Serializer):
         allow_null=True,
     )
     container_code = serializers.CharField(max_length=40, required=False, allow_blank=True, default='')
+    custom_qr_url = serializers.CharField(max_length=500, required=False, allow_blank=True, default='')
     lot_number = serializers.CharField(max_length=100, required=False, allow_blank=True, default='')
     catalog_number = serializers.CharField(max_length=100, required=False, allow_blank=True, default='')
     initial_quantity = serializers.DecimalField(max_digits=14, decimal_places=4, min_value=Decimal('0.0001'))
@@ -235,6 +281,12 @@ class ContainerReceiveSerializer(serializers.Serializer):
     received_date = serializers.DateField(required=False)
     expiry_date = serializers.DateField(required=False, allow_null=True)
     notes = serializers.CharField(required=False, allow_blank=True, default='')
+
+    def validate_container_code(self, value):
+        v = (value or '').strip()
+        if v and Container.objects.filter(container_code__iexact=v).exists():
+            raise serializers.ValidationError(f'Container code "{v}" is already in use.')
+        return v
 
     def create(self, validated_data):
         actor = self.context['request'].user

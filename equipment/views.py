@@ -35,7 +35,11 @@ class EquipmentAssetViewSet(viewsets.ModelViewSet):
     def perform_destroy(self, instance):
         if not self.request.user.can_manage_lab_locations(instance.lab_id):
             raise PermissionDenied('Only lab Technical Officer, Chemist, or Sys Admin can delete equipment assets.')
-        instance.delete()
+        from django.db.models import ProtectedError
+        try:
+            instance.delete()
+        except ProtectedError as exc:
+            raise ValidationError(f'Cannot delete equipment "{instance.asset_tag}": {len(exc.protected_objects)} dependent checkout record(s) exist.')
 
 
 class CheckoutRecordViewSet(viewsets.ModelViewSet):

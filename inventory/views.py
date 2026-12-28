@@ -1,6 +1,7 @@
 from decimal import Decimal
 
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db.models import ProtectedError, Q
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -13,11 +14,13 @@ from rest_framework.views import APIView
 
 from accounts.models import LabRole
 from accounts.permissions import (
+    IsSysAdmin,
     IsSysAdminOrChemist,
     PasswordChangeNotRequired,
     RejectGuestUnlessAllowedRead,
 )
 from labs.models import Location
+from .duplicates import detect_duplicates, merge_duplicates
 from .exporter import export_full_backup_xlsx, export_roundtrip_csv, export_roundtrip_xlsx
 from .importer import build_import_template_csv, build_import_template_xlsx, import_inventory_file
 from .labels import render_container_labels_pdf, render_container_qr_svg
@@ -34,6 +37,7 @@ from .serializers import (
     ChemicalProfileSerializer,
     ContainerReceiveSerializer,
     ContainerSerializer,
+    ContainerUpdateSerializer,
     ItemSerializer,
     LedgerEntrySerializer,
     StorageCompatibilityRuleSerializer,
@@ -43,9 +47,18 @@ from .serializers import (
 from .services import (
     adjust_container_stock,
     dispose_container,
-    rotate_container_qr,
     transfer_container,
 )
+
+
+def _safe_destroy(instance, label: str):
+    try:
+        instance.delete()
+    except ProtectedError as exc:
+        raise ValidationError(
+            f'Cannot delete {label} because {len(exc.protected_objects)} dependent record(s) still reference it. '
+            'Reassign, merge, or deactivate/dispose it instead.'
+        )
 
 
 class CanReceiveOrMoveContainer(permissions.BasePermission):
@@ -98,6 +111,9 @@ class StorageGroupViewSet(viewsets.ModelViewSet):
             return [permissions.IsAuthenticated(), PasswordChangeNotRequired(), RejectGuestUnlessAllowedRead()]
         return [permissions.IsAuthenticated(), PasswordChangeNotRequired(), RejectGuestUnlessAllowedRead(), IsSysAdminOrChemist()]
 
+    def perform_destroy(self, instance):
+        _safe_destroy(instance, f'storage group "{instance.code}"')
+
 
 class StorageCompatibilityRuleViewSet(viewsets.ModelViewSet):
     queryset = StorageCompatibilityRule.objects.select_related('storage_group', 'cabinet_type').all()
@@ -121,6 +137,9 @@ class SupplierViewSet(viewsets.ModelViewSet):
             return [permissions.IsAuthenticated(), PasswordChangeNotRequired(), RejectGuestUnlessAllowedRead()]
         return [permissions.IsAuthenticated(), PasswordChangeNotRequired(), RejectGuestUnlessAllowedRead(), CanImportInventory()]
 
+    def perform_destroy(self, instance):
+        _safe_destroy(instance, f'supplier "{instance.name}"')
+
 
 class ItemViewSet(viewsets.ModelViewSet):
     allow_guest_read = True
@@ -133,6 +152,9 @@ class ItemViewSet(viewsets.ModelViewSet):
         if self.request.method in permissions.SAFE_METHODS:
             return [permissions.IsAuthenticated(), PasswordChangeNotRequired(), RejectGuestUnlessAllowedRead()]
         return [permissions.IsAuthenticated(), PasswordChangeNotRequired(), RejectGuestUnlessAllowedRead(), IsSysAdminOrChemist()]
+
+    def perform_destroy(self, instance):
+        _safe_destroy(instance, f'catalogue item "{instance.name}" ({instance.sku})')
 
     @action(
         detail=True,
@@ -171,6 +193,8 @@ class ContainerViewSet(viewsets.ModelViewSet):
     def get_serializer_class(self):
         if self.action == 'create':
             return ContainerReceiveSerializer
+        if self.action in ('update', 'partial_update'):
+            return ContainerUpdateSerializer
         return ContainerSerializer
 
     def get_permissions(self):
@@ -178,19 +202,34 @@ class ContainerViewSet(viewsets.ModelViewSet):
             return [permissions.IsAuthenticated(), PasswordChangeNotRequired(), RejectGuestUnlessAllowedRead()]
         if self.action == 'labels_pdf':
             return [permissions.IsAuthenticated(), PasswordChangeNotRequired(), RejectGuestUnlessAllowedRead(), CanPrintQRLabels()]
-        if self.action == 'rotate_qr':
-            return [permissions.IsAuthenticated(), PasswordChangeNotRequired(), RejectGuestUnlessAllowedRead(), IsSysAdminOrChemist()]
         if self.action in ('adjust', 'dispose', 'quarantine'):
             return [permissions.IsAuthenticated(), PasswordChangeNotRequired(), RejectGuestUnlessAllowedRead(), CanImportInventory()]
-        if self.action in ('create', 'transfer'):
+        if self.action in ('create', 'transfer', 'update', 'partial_update'):
             return [permissions.IsAuthenticated(), PasswordChangeNotRequired(), RejectGuestUnlessAllowedRead(), CanReceiveOrMoveContainer()]
         return [permissions.IsAuthenticated(), PasswordChangeNotRequired(), RejectGuestUnlessAllowedRead(), IsSysAdminOrChemist()]
+
+    def update(self, request, *args, **kwargs):
+        partial = kwargs.pop('partial', False)
+        instance = self.get_object()
+        if not request.user.can_review_lab(instance.lab_id):
+            raise PermissionDenied('You do not have permission to edit containers in this lab.')
+        serializer = self.get_serializer(instance, data=request.data, partial=partial)
+        serializer.is_valid(raise_exception=True)
+        updated = serializer.save()
+        payload = ContainerSerializer(updated, context={'request': request}).data
+        warning = getattr(serializer, '_storage_warning', None)
+        if warning:
+            payload['storage_warning'] = warning
+        return Response(payload)
+
+    def perform_destroy(self, instance):
+        _safe_destroy(instance, f'container "{instance.container_code}"')
 
     def create(self, request, *args, **kwargs):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         container = serializer.save()
-        payload = ContainerSerializer(container).data
+        payload = ContainerSerializer(container, context={'request': request}).data
         warning = getattr(serializer, '_storage_warning', None)
         if warning:
             payload['storage_warning'] = warning
@@ -198,18 +237,21 @@ class ContainerViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=['get'], url_path=r'resolve/(?P<token>[^/.]+)')
     def resolve_token(self, request, token=None):
-        container = get_object_or_404(self.get_queryset(), qr_token=token)
+        container = self.get_queryset().filter(
+            Q(container_code__iexact=token) | Q(qr_token=token)
+        ).first()
+        if not container:
+            return Response({'detail': 'Container not found.'}, status=status.HTTP_404_NOT_FOUND)
         return Response(ContainerSerializer(container, context={'request': request}).data)
 
     @action(detail=False, methods=['get'], url_path='resolve-code')
     def resolve_code(self, request):
         code = (request.query_params.get('code') or '').strip()
         if not code:
-            raise ValidationError({'code': 'Provide ?code=<container_code or qr_token>.'})
-        container = (
-            self.get_queryset().filter(container_code__iexact=code).first()
-            or self.get_queryset().filter(qr_token=code).first()
-        )
+            raise ValidationError({'code': 'Provide ?code=<container_code, qr_token, or qr_url>.'})
+        container = self.get_queryset().filter(
+            Q(container_code__iexact=code) | Q(qr_token=code) | Q(custom_qr_url__iexact=code)
+        ).first()
         if not container:
             return Response({'detail': 'Container not found.'}, status=status.HTTP_404_NOT_FOUND)
         return Response(ContainerSerializer(container, context={'request': request}).data)
@@ -286,20 +328,10 @@ class ContainerViewSet(viewsets.ModelViewSet):
         container.save(update_fields=['status', 'updated_at'])
         return Response(ContainerSerializer(container, context={'request': request}).data)
 
-    @action(detail=True, methods=['post'], url_path='rotate-qr')
-    def rotate_qr(self, request, pk=None):
-        container = self.get_object()
-        updated = rotate_container_qr(
-            container_id=container.id,
-            actor=request.user,
-            reason=request.data.get('reason', ''),
-        )
-        return Response(ContainerSerializer(updated).data)
-
     @action(detail=True, methods=['get'], url_path='qr-svg')
     def qr_svg(self, request, pk=None):
         container = self.get_object()
-        svg_bytes = render_container_qr_svg(container.qr_token, request=request)
+        svg_bytes = render_container_qr_svg(container, request=request)
         return HttpResponse(svg_bytes, content_type='image/svg+xml')
 
     @action(detail=False, methods=['post'], url_path='labels/pdf')
@@ -366,9 +398,9 @@ class InventoryImportView(APIView):
         if not upload:
             raise ValidationError({'file': 'Upload an .xlsx or .csv file under "file".'})
         dry_run = str(request.query_params.get('dry_run', 'false')).lower() in ('1', 'true', 'yes')
-        existing_mode = (request.query_params.get('existing_mode') or 'skip').lower()
-        if existing_mode not in ('skip', 'update', 'error'):
-            existing_mode = 'skip'
+        existing_mode = (request.query_params.get('existing_mode') or 'merge').lower()
+        if existing_mode not in ('skip', 'update', 'merge', 'overwrite', 'error'):
+            existing_mode = 'merge'
         result = import_inventory_file(
             upload,
             filename=upload.name,
@@ -449,3 +481,38 @@ class InventoryExportView(APIView):
         )
         resp['Content-Disposition'] = f'attachment; filename="dmse_inventory_export_{stamp}.xlsx"'
         return resp
+
+
+class DuplicatesView(APIView):
+    """SysAdmin-only duplicate detection across items, containers, locations, and suppliers."""
+
+    permission_classes = [permissions.IsAuthenticated, PasswordChangeNotRequired, RejectGuestUnlessAllowedRead, IsSysAdmin]
+
+    def get(self, request):
+        entity_type = (request.query_params.get('entity_type') or 'all').strip().lower()
+        return Response(detect_duplicates(entity_type=entity_type))
+
+
+class DuplicatesMergeView(APIView):
+    """SysAdmin-only atomic duplicate merge preserving primary SKU, container_code, and QR."""
+
+    permission_classes = [permissions.IsAuthenticated, PasswordChangeNotRequired, RejectGuestUnlessAllowedRead, IsSysAdmin]
+
+    def post(self, request):
+        entity_type = (request.data.get('entity_type') or '').strip().lower()
+        primary_id = request.data.get('primary_id')
+        duplicate_ids = request.data.get('duplicate_ids') or []
+        sum_quantities = bool(request.data.get('sum_quantities', True))
+        if not entity_type or not primary_id or not isinstance(duplicate_ids, list) or not duplicate_ids:
+            raise ValidationError('entity_type, primary_id, and non-empty duplicate_ids list are required.')
+        try:
+            result = merge_duplicates(
+                entity_type=entity_type,
+                primary_id=int(primary_id),
+                duplicate_ids=[int(x) for x in duplicate_ids],
+                actor=request.user,
+                sum_quantities=sum_quantities,
+            )
+        except DjangoValidationError as exc:
+            raise ValidationError(exc.messages if hasattr(exc, 'messages') else str(exc))
+        return Response(result)
