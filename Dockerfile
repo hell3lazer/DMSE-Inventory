@@ -1,42 +1,26 @@
-FROM --platform=linux/amd64 python:3.8.10-slim AS backend
-RUN mkdir -p /GreaterWMS/templates
-#copy requirements.txt
-ADD ./requirements.txt /GreaterWMS/requirements.txt
-COPY ./backend_start.sh /GreaterWMS/backend_start.sh
-#Configure working directory
-WORKDIR /GreaterWMS
-ENV port = ${port}
-#Installation foundation dependency
-#RUN sed -i 's/deb.debian.org/mirrors.aliyun.com/g' /etc/apt/sources.list
-#RUN apt-get clean
-RUN apt-get update --fix-missing && apt-get upgrade -y
-RUN apt-get install build-essential -y
-RUN apt-get install supervisor -y
-#Configure pip3 Alibaba Source
-#RUN pip3 config set global.index-url http://mirrors.aliyun.com/pypi/simple/
-#RUN pip3 config set install.trusted-host mirrors.aliyun.com
-RUN python3 -m pip install --upgrade pip
-#Install supervisor daphne
-RUN pip3 install supervisor
-RUN pip3 install -U 'Twisted[tls,http2]'
-RUN pip3 install -r requirements.txt
-RUN pip3 install daphne
-RUN chmod +x /GreaterWMS/backend_start.sh
-CMD ["/GreaterWMS/backend_start.sh"]
+FROM node:22-alpine AS frontend-builder
+WORKDIR /frontend
+COPY app/package.json app/package-lock.json* ./
+RUN npm install
+COPY app/ ./
+RUN npm run build
 
-FROM --platform=linux/amd64 node:14.19.3-buster-slim AS front
-COPY ./templates/package.json /GreaterWMS/templates/package.json
-#COPY ./templates/node_modules/ /GreaterWMS/templates/node_modules/
-COPY ./web_start.sh /GreaterWMS/templates/web_start.sh
-ENV port = ${port}
-#ENV NODE_OPTIONS=--openssl-legacy-provider
-RUN cd  /GreaterWMS/templates
-RUN npm install -g npm --force
-#RUN npm config set registry https://registry.npm.taobao.org
-RUN npm install -g yarn --force
-#RUN yarn config set registry https://registry.npm.taobao.org
-RUN npm install -g @quasar/cli --force
-RUN yarn install
-RUN chmod +x /GreaterWMS/templates/web_start.sh
-ENTRYPOINT ["/GreaterWMS/templates/web_start.sh"]
+FROM python:3.12-slim
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+WORKDIR /app
 
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libpq5 \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt gunicorn
+
+COPY . .
+COPY --from=frontend-builder /frontend/dist/spa /app/app/dist/spa
+
+RUN python manage.py collectstatic --noinput
+
+EXPOSE 8000
+CMD ["gunicorn", "greaterwms.wsgi:application", "--bind", "0.0.0.0:8000", "--workers", "3"]

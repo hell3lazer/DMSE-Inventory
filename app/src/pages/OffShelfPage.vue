@@ -1,0 +1,176 @@
+<template>
+  <q-page class="q-pa-md">
+    <div class="dmse-page-header">
+      <div>
+        <div class="text-h5 text-weight-bold">Off-Shelf & Out-of-Lab Tracker</div>
+        <div class="text-caption text-grey-6">
+          Live whereabouts of chemical bottles currently removed from their home storage shelf.
+        </div>
+      </div>
+      <div class="row q-gutter-sm items-center">
+        <q-btn-toggle
+          v-model="filterMode"
+          no-caps
+          unelevated
+          toggle-color="primary"
+          color="grey-2"
+          text-color="dark"
+          :options="[
+            { label: 'Active', value: 'checked_out' },
+            { label: 'Out of Lab', value: 'out_of_lab' },
+            { label: 'Overdue', value: 'overdue' },
+            { label: 'Returned', value: 'returned' }
+          ]"
+          @update:model-value="loadCheckouts"
+        />
+        <q-btn color="primary" icon="qr_code_scanner" label="Scan to Remove / Return" to="/scan" />
+      </div>
+    </div>
+
+    <q-table
+      :rows="rows"
+      :columns="columns"
+      row-key="id"
+      :loading="loading"
+      :grid="$q.screen.lt.md"
+      flat
+      class="dmse-table"
+    >
+      <template v-slot:body-cell-container_code="props">
+        <q-td :props="props">
+          <router-link :to="`/q/${props.row.qr_token}`" class="text-primary text-weight-bold">
+            {{ props.row.container_code }}
+          </router-link>
+          <div class="text-caption text-grey-6">{{ props.row.item_name }}</div>
+        </q-td>
+      </template>
+
+      <template v-slot:body-cell-scope="props">
+        <q-td :props="props">
+          <q-badge :color="props.row.removal_scope === 'out_of_lab' ? 'deep-orange' : 'info'">
+            {{ props.row.removal_scope === 'out_of_lab' ? 'Out of Lab' : 'Within Lab' }}
+          </q-badge>
+          <q-badge v-if="props.row.is_overdue" color="negative" class="q-ml-xs">OVERDUE</q-badge>
+        </q-td>
+      </template>
+
+      <template v-slot:body-cell-whereabouts="props">
+        <q-td :props="props">
+          <div class="text-weight-medium">{{ props.row.destination_room }}</div>
+          <div class="text-caption text-grey-6">Spot: {{ props.row.keeping_spot }}</div>
+          <div v-if="props.row.supervisor_name" class="text-caption text-grey-6">Sup: {{ props.row.supervisor_name }}</div>
+        </q-td>
+      </template>
+
+      <template v-slot:body-cell-actions="props">
+        <q-td :props="props">
+          <q-btn
+            v-if="props.row.status === 'checked_out' && canReturnRow(props.row)"
+            size="sm"
+            color="positive"
+            icon="assignment_return"
+            label="Return"
+            @click="openReturn(props.row)"
+          />
+          <q-badge v-else color="grey-7">{{ props.row.status }}</q-badge>
+        </q-td>
+      </template>
+    </q-table>
+
+    <q-dialog v-model="returnDialog">
+      <q-card class="dmse-card" style="min-width: 350px">
+        <q-card-section class="text-h6 text-weight-bold">Return {{ activeRow?.container_code }}</q-card-section>
+        <q-card-section class="q-gutter-sm">
+          <div class="row q-col-gutter-sm">
+            <q-input v-model="returnAmount" type="number" step="any" min="0" outlined dense label="Amount Used (optional)" class="col-7" />
+            <q-input v-model="returnUnit" outlined dense label="Unit" class="col-5" />
+          </div>
+          <q-input v-model="returnNotes" outlined dense label="Return Notes" />
+        </q-card-section>
+        <q-card-actions align="right">
+          <q-btn flat label="Cancel" v-close-popup />
+          <q-btn color="positive" label="Confirm Return" @click="submitReturn" />
+        </q-card-actions>
+      </q-card>
+    </q-dialog>
+  </q-page>
+</template>
+
+<script setup>
+import { onMounted, ref } from 'vue'
+import { useQuasar } from 'quasar'
+import api, { extractErrorMessage } from '../services/api'
+import { useAuthStore } from '../stores/auth'
+
+const auth = useAuthStore()
+const $q = useQuasar()
+
+const rows = ref([])
+const loading = ref(false)
+const filterMode = ref('checked_out')
+
+const returnDialog = ref(false)
+const activeRow = ref(null)
+const returnAmount = ref('')
+const returnUnit = ref('mL')
+const returnNotes = ref('')
+
+const columns = [
+  { name: 'container_code', label: 'Bottle', field: 'container_code', align: 'left' },
+  { name: 'home_lab_code', label: 'Home Lab', field: 'home_lab_code', align: 'left' },
+  { name: 'user', label: 'Holder', field: (r) => `${r.user_full_name} (${r.username})`, align: 'left' },
+  { name: 'scope', label: 'Scope', align: 'left' },
+  { name: 'whereabouts', label: 'Destination & Keeping Spot', align: 'left' },
+  { name: 'expected_return_at', label: 'Expected Return', field: (r) => (r.expected_return_at || '').slice(0, 16).replace('T', ' '), align: 'left' },
+  { name: 'actions', label: 'Actions', align: 'center' }
+]
+
+function canReturnRow(row) {
+  return row.user === auth.user?.id || auth.canReviewLogs
+}
+
+async function loadCheckouts() {
+  loading.value = true
+  try {
+    const params = {}
+    if (filterMode.value === 'checked_out') params.status = 'checked_out'
+    else if (filterMode.value === 'returned') params.status = 'returned'
+    else if (filterMode.value === 'out_of_lab') {
+      params.status = 'checked_out'
+      params.removal_scope = 'out_of_lab'
+    } else if (filterMode.value === 'overdue') {
+      params.overdue = 'true'
+    }
+    const { data } = await api.get('/container-checkouts/', { params })
+    rows.value = data.results || data
+  } finally {
+    loading.value = false
+  }
+}
+
+function openReturn(row) {
+  activeRow.value = row
+  returnAmount.value = ''
+  returnUnit.value = row.container_unit || 'mL'
+  returnNotes.value = ''
+  returnDialog.value = true
+}
+
+async function submitReturn() {
+  try {
+    await api.post(`/container-checkouts/${activeRow.value.id}/return-bottle/`, {
+      consumed_amount: returnAmount.value || null,
+      consumed_unit: returnUnit.value,
+      return_notes: returnNotes.value
+    })
+    returnDialog.value = false
+    $q.notify({ type: 'positive', message: 'Bottle returned to shelf.' })
+    auth.fetchQueueCounts()
+    loadCheckouts()
+  } catch (err) {
+    $q.notify({ type: 'negative', message: extractErrorMessage(err) })
+  }
+}
+
+onMounted(loadCheckouts)
+</script>

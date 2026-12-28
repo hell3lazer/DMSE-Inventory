@@ -1,40 +1,58 @@
-version: '3.9'
-networks:
-  basic:
 services:
-  front:
-    # build:
-    #   context: ./
-    #   dockerfile: Dockerfile
-    #   target: front
-    container_name: greaterwms_front
-    image: greaterwms/greaterwms:front
-    restart: always
-    privileged: true
-    ports:
-      - '8080:8080'
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    env_file:
+      - .env
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-dmse} -d $${POSTGRES_DB:-dmse_inventory}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  web:
+    build: .
+    restart: unless-stopped
+    env_file:
+      - .env
     depends_on:
-      - backend
+      db:
+        condition: service_healthy
     volumes:
-      - ./templates:/GreaterWMS/templates:rw
-      - ./web_start.sh:/GreaterWMS/templates/web_start.sh
-    networks:
-      - basic
-  backend:
-    # build:
-    #   context: ./
-    #   dockerfile: Dockerfile
-    #   target: backend
-    container_name: greaterwms_backend
-    image: greaterwms/greaterwms:backend
-    restart: always
-    privileged: true
-    volumes:
-      - ./:/GreaterWMS/:rw
-      - ./supervisord.conf:/etc/supervisor/supervisord.conf
+      - media_data:/app/media
+      - static_data:/app/static_new
+    command: >
+      sh -c "python manage.py migrate --noinput &&
+             gunicorn greaterwms.wsgi:application --bind 0.0.0.0:8000 --workers 3"
+
+  scheduler:
+    build: .
+    restart: unless-stopped
+    env_file:
+      - .env
+    depends_on:
+      db:
+        condition: service_healthy
+    command: >
+      sh -c "while true; do python manage.py run_compliance_alerts --email; sleep 86400; done"
+
+  nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
     ports:
-      - '8008:8008'
-    environment:
-      PYTHONUNBUFFERED: 1
-    networks:
-      - basic
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - static_data:/var/www/static:ro
+      - media_data:/var/www/media:ro
+      - ./certs:/etc/nginx/certs:ro
+    depends_on:
+      - web
+
+volumes:
+  pgdata:
+  media_data:
+  static_data:

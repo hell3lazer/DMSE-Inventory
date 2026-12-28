@@ -1,56 +1,20 @@
-from django.http import StreamingHttpResponse, JsonResponse
 from django.conf import settings
-from wsgiref.util import FileWrapper
-from rest_framework.exceptions import APIException
-import mimetypes, os
+from django.http import HttpResponse, JsonResponse
 
-def robots(request):
-    path = settings.BASE_DIR + request.path_info
-    content_type, encoding = mimetypes.guess_type(path)
-    resp = StreamingHttpResponse(FileWrapper(open(path, 'rb')), content_type=content_type)
-    resp['Cache-Control'] = "max-age=864000000000"
-    return resp
 
-def favicon(request):
-    path = str(settings.BASE_DIR) + '/static/img/logo.png'
-    content_type, encoding = mimetypes.guess_type(path)
-    resp = StreamingHttpResponse(FileWrapper(open(path, 'rb')), content_type=content_type)
-    resp['Cache-Control'] = "max-age=864000000000"
-    return resp
+def health(request):
+    return JsonResponse({
+        'status': 'ok',
+        'service': 'DMSE Inventory',
+        'version': '0.1.0',
+    })
 
-def css(request):
-    path = str(settings.BASE_DIR) + '/templates/dist/spa' + request.path_info
-    content_type, encoding = mimetypes.guess_type(path)
-    resp = StreamingHttpResponse(FileWrapper(open(path, 'rb')), content_type=content_type)
-    resp['Cache-Control'] = "max-age=864000000000"
-    return resp
 
-def js(request):
-    path = str(settings.BASE_DIR) + '/templates/dist/spa' + request.path_info
-    content_type, encoding = mimetypes.guess_type(path)
-    resp = StreamingHttpResponse(FileWrapper(open(path, 'rb')), content_type=content_type)
-    resp['Cache-Control'] = "max-age=864000000000"
-    return resp
-
-def statics(request):
-    path = str(settings.BASE_DIR) + '/templates/dist/spa' + request.path_info
-    content_type, encoding = mimetypes.guess_type(path)
-    resp = StreamingHttpResponse(FileWrapper(open(path, 'rb')), content_type=content_type)
-    resp['Cache-Control'] = "max-age=864000000000"
-    return resp
-
-def fonts(request):
-    path = str(settings.BASE_DIR) + '/templates/dist/spa' + request.path_info
-    content_type, encoding = mimetypes.guess_type(path)
-    resp = StreamingHttpResponse(FileWrapper(open(path, 'rb')), content_type=content_type)
-    resp['Cache-Control'] = "max-age=864000000000"
-    return resp
-
-def myip(request):
-    import socket
-    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    s.connect(('8.8.8.8', 80))
-    print(s.getsockname()[0])
-    ip = s.getsockname()[0]
-    s.close()
-    return JsonResponse({"ip": ip})
+def spa_index(request, *_args, **_kwargs):
+    index_path = settings.BASE_DIR / 'app' / 'dist' / 'spa' / 'index.html'
+    if index_path.exists():
+        return HttpResponse(index_path.read_bytes(), content_type='text/html')
+    return HttpResponse(
+        'DMSE Inventory API is running. Build the PWA in app/ with "npm run build" to serve the UI.',
+        content_type='text/plain',
+    )

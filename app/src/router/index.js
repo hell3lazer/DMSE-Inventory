@@ -1,34 +1,82 @@
-import { route } from 'quasar/wrappers'
-import { createRouter, createMemoryHistory, createWebHistory, createWebHashHistory } from 'vue-router'
-import routes from './routes'
+import { createRouter, createWebHistory } from 'vue-router'
+import { useAuthStore } from '../stores/auth'
 
-/*
- * If not building with SSR mode, you can
- * directly export the Router instantiation;
- *
- * The function below can be async too; either use
- * async/await or return a Promise which resolves
- * with the Router instance.
- */
+const routes = [
+  {
+    path: '/login',
+    name: 'login',
+    component: () => import('../pages/LoginPage.vue'),
+    meta: { public: true }
+  },
+  {
+    path: '/change-password',
+    name: 'change-password',
+    component: () => import('../pages/ChangePasswordPage.vue'),
+    meta: { allowMustChangePassword: true }
+  },
+  {
+    path: '/',
+    component: () => import('../layouts/MainLayout.vue'),
+    children: [
+      {
+        path: '',
+        name: 'home',
+        redirect: () => useAuthStore().defaultLandingRoute
+      },
+      { path: 'scan', name: 'scan', component: () => import('../pages/ScanPage.vue'), meta: { title: 'Scan Bottle QR', allowGuest: true } },
+      { path: 'q/:token', name: 'bottle-card', component: () => import('../pages/BottleCardPage.vue'), meta: { title: 'Bottle Card', allowGuest: true } },
+      { path: 'my-logs', name: 'my-logs', component: () => import('../pages/MyLogsPage.vue'), meta: { title: 'My Usage Logs' } },
+      { path: 'off-shelf', name: 'off-shelf', component: () => import('../pages/OffShelfPage.vue'), meta: { title: 'Off-Shelf & Out-of-Lab' } },
+      { path: 'review-queue', name: 'review-queue', component: () => import('../pages/ReviewQueuePage.vue'), meta: { title: 'Lab Review Queue' } },
+      { path: 'controlled-confirmations', name: 'controlled-confirmations', component: () => import('../pages/ControlledQueuePage.vue'), meta: { title: 'Controlled Approvals' } },
+      { path: 'inventory', name: 'inventory', component: () => import('../pages/InventoryPage.vue'), meta: { title: 'Containers & Stock', allowGuest: true } },
+      { path: 'qr-labels', name: 'qr-labels', component: () => import('../pages/QRLabelsPage.vue'), meta: { title: 'QR Label Studio' } },
+      { path: 'catalogue', name: 'catalogue', component: () => import('../pages/CataloguePage.vue'), meta: { title: 'Chemical Catalogue', allowGuest: true } },
+      { path: 'import', name: 'import', component: () => import('../pages/ImportPage.vue'), meta: { title: 'Import & Export Hub' } },
+      { path: 'compliance', name: 'compliance', component: () => import('../pages/CompliancePage.vue'), meta: { title: 'Compliance & Audits' } },
+      { path: 'dashboard', name: 'dashboard', component: () => import('../pages/DashboardPage.vue'), meta: { title: 'Department Dashboard' } },
+      { path: 'equipment', name: 'equipment', component: () => import('../pages/EquipmentPage.vue'), meta: { title: 'Equipment Assets', allowGuest: true } },
+      { path: 'users', name: 'users', component: () => import('../pages/UsersProvisioningPage.vue'), meta: { title: 'Users & Provisioning' } },
+      { path: 'labs', name: 'labs', component: () => import('../pages/LabsPage.vue'), meta: { title: 'Labs & Storage' } },
+      { path: 'notifications', name: 'notifications', component: () => import('../pages/NotificationsPage.vue'), meta: { title: 'Notifications' } }
+    ]
+  },
+  {
+    path: '/:catchAll(.*)*',
+    redirect: () => useAuthStore().defaultLandingRoute
+  }
+]
 
-export default route(function (/* { store, ssrContext } */) {
-  const createHistory = process.env.SERVER
-    ? createMemoryHistory
-    : (process.env.VUE_ROUTER_MODE === 'history' ? createWebHistory : createWebHashHistory)
-
-  const Router = createRouter({
-    scrollBehavior: () => ({ left: 0, top: 0 }),
-    routes,
-    // Leave this as is and make changes in quasar.conf.js instead!
-    // quasar.conf.js -> build -> vueRouterMode
-    // quasar.conf.js -> build -> publicPath
-    history: createHistory(process.env.VUE_ROUTER_BASE)
-  })
-  Router.beforeEach((to, from) => {
-  })
-
-  Router.afterEach((to, from) => {
-  })
-
-  return Router
+const router = createRouter({
+  history: createWebHistory(),
+  routes
 })
+
+router.beforeEach((to) => {
+  const auth = useAuthStore()
+  if (to.meta.public) {
+    if (auth.isAuthenticated && !auth.mustChangePassword) {
+      const target = to.query.redirect
+      if (typeof target === 'string' && target.startsWith('/') && target !== '/login') {
+        if (auth.isGuest && !['/inventory', '/scan', '/catalogue', '/equipment'].some((p) => target === p || target.startsWith('/q/'))) {
+          return '/inventory'
+        }
+        return target
+      }
+      return auth.defaultLandingRoute
+    }
+    return true
+  }
+  if (!auth.isAuthenticated) {
+    return { path: '/login', query: { redirect: to.fullPath } }
+  }
+  if (auth.mustChangePassword && !to.meta.allowMustChangePassword) {
+    return { path: '/change-password', query: { redirect: to.fullPath } }
+  }
+  if (auth.isGuest && !to.meta.allowGuest) {
+    return '/inventory'
+  }
+  return true
+})
+
+export default router
