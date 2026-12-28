@@ -20,14 +20,14 @@ def sa_client(db):
 
 @pytest.mark.django_db
 def test_data_exchange_entities_template_and_combined_roundtrip(sa_client):
-    # Entities list includes all 7 importable + 4 audit-only entities
+    # Entities list includes all 7 importable + 5 audit-only entities (incl. account_audits for SysAdmin)
     e_resp = sa_client.get('/api/data-exchange/entities/')
     assert e_resp.status_code == 200
     entities = e_resp.data['entities']
     keys = {e['key'] for e in entities}
     assert {'labs', 'locations', 'storage_rules', 'catalogue', 'containers', 'equipment', 'users'}.issubset(keys)
-    assert {'off_shelf', 'usage_logs', 'equipment_checkouts', 'ledger'}.issubset(keys)
-    assert len(entities) == 11
+    assert {'off_shelf', 'usage_logs', 'equipment_checkouts', 'ledger', 'account_audits'}.issubset(keys)
+    assert len(entities) == 12
 
     # Download combined blank template
     t_resp = sa_client.get('/api/data-exchange/template/?entity=all&output=xlsx')

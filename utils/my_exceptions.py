@@ -9,11 +9,19 @@ def custom_exception_handler(exc, context):
     response = exception_handler(exc, context)
     if response is not None:
         if isinstance(response.data, dict):
-            response.data['status_code'] = response.status_code
+            code = None
             if isinstance(exc, APIException) and 'code' not in response.data:
-                codes = exc.get_codes()
-                if isinstance(codes, str):
-                    response.data['code'] = codes
+                try:
+                    codes = exc.get_codes()
+                    if isinstance(codes, str):
+                        code = codes
+                except Exception:
+                    code = None
+            data = dict(response.data)
+            data['status_code'] = response.status_code
+            if code is not None:
+                data['code'] = code
+            return Response(data, status=response.status_code)
         return Response(response.data, status=response.status_code)
     if isinstance(exc, DatabaseError):
         return Response(

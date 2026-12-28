@@ -79,7 +79,7 @@ TEMPLATES = [
 WSGI_APPLICATION = 'greaterwms.wsgi.application'
 ASGI_APPLICATION = 'greaterwms.asgi.application'
 
-if os.environ.get('POSTGRES_DB'):
+if os.environ.get('POSTGRES_DB') and os.environ.get('DB_ENGINE', '').lower() != 'sqlite':
     DATABASES = {
         'default': {
             'ENGINE': 'django.db.backends.postgresql',

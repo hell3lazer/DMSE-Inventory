@@ -151,3 +151,61 @@ class LabRole(models.Model):
 
     def __str__(self):
         return f'{self.user.username} -> {self.lab.code} ({self.role})'
+
+
+class AccountAuditLog(models.Model):
+    """Immutable audit log of account creation, edits, role/status changes, unlocks, and password resets."""
+
+    ACTION_CREATED = 'created'
+    ACTION_UPDATED = 'updated'
+    ACTION_ROLES_CHANGED = 'roles_changed'
+    ACTION_STATUS_CHANGED = 'status_changed'
+    ACTION_UNLOCKED = 'unlocked'
+    ACTION_PASSWORD_RESET = 'password_reset'
+    ACTION_DELETED = 'deleted'
+    ACTION_CHOICES = [
+        (ACTION_CREATED, 'Created'),
+        (ACTION_UPDATED, 'Updated'),
+        (ACTION_ROLES_CHANGED, 'Roles Changed'),
+        (ACTION_STATUS_CHANGED, 'Status Changed'),
+        (ACTION_UNLOCKED, 'Unlocked'),
+        (ACTION_PASSWORD_RESET, 'Password Reset'),
+        (ACTION_DELETED, 'Deleted'),
+    ]
+
+    SOURCE_UI_API = 'ui_api'
+    SOURCE_BULK_IMPORT = 'bulk_import'
+    SOURCE_DATA_EXCHANGE = 'data_exchange'
+    SOURCE_CHOICES = [
+        (SOURCE_UI_API, 'UI / API'),
+        (SOURCE_BULK_IMPORT, 'Bulk Import'),
+        (SOURCE_DATA_EXCHANGE, 'Data Exchange'),
+    ]
+
+    target_user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='account_audit_logs',
+    )
+    target_username = models.CharField(max_length=150, db_index=True)
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='performed_account_audits',
+    )
+    actor_username = models.CharField(max_length=150, blank=True, default='system')
+    action = models.CharField(max_length=32, choices=ACTION_CHOICES, db_index=True)
+    source = models.CharField(max_length=32, choices=SOURCE_CHOICES, default=SOURCE_UI_API)
+    summary = models.CharField(max_length=512)
+    changes = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ['-created_at', '-id']
+
+    def __str__(self):
+        return f'[{self.action}] {self.target_username} by {self.actor_username}'

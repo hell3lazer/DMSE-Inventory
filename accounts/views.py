@@ -7,14 +7,14 @@ from django.http import HttpResponse
 from django.utils import timezone
 from rest_framework import permissions, status, viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.views import TokenRefreshView
 
 from .guest import GuestUser, mint_guest_access_token
-from .models import LabRole
+from .models import AccountAuditLog, LabRole
 from .permissions import (
     CanProvisionStudents,
     IsSysAdmin,
@@ -22,17 +22,24 @@ from .permissions import (
     RejectGuestUnlessAllowedRead,
 )
 from .serializers import (
+    AccountAuditLogSerializer,
     AdminUserCreateSerializer,
+    AdminUserUpdateSerializer,
     ChangePasswordSerializer,
     CustomTokenObtainPairSerializer,
     LabRoleSerializer,
     StudentProvisionSerializer,
     UserProfileSerializer,
+    other_active_sys_admin_exists,
 )
 from .services import (
+    build_account_import_template_bytes,
+    bulk_provision_accounts,
     bulk_provision_students_from_csv,
+    record_account_audit,
     render_credential_slips_pdf,
     reset_user_password,
+    snapshot_user_state,
 )
 
 User = get_user_model()
@@ -58,13 +65,11 @@ class LoginView(APIView):
 
         user = User.objects.filter(username=username).first()
         if user is None:
-            # Uniform 401 message to prevent username enumeration
             return Response(
                 {'code': 'invalid_credentials', 'detail': 'Invalid username or password.'},
                 status=status.HTTP_401_UNAUTHORIZED,
             )
 
-        # Check active temporary lockout before evaluating password
         if user.locked_until and user.locked_until > now:
             remaining_sec = (user.locked_until - now).total_seconds()
             remaining_min = max(1, math.ceil(remaining_sec / 60))
@@ -77,7 +82,6 @@ class LoginView(APIView):
                 status=423,
             )
 
-        # If password is wrong, increment failed_login_attempts & apply lockout at threshold
         if not user.check_password(password):
             attempts = user.failed_login_attempts + 1
             update_fields = ['failed_login_attempts']
@@ -100,7 +104,6 @@ class LoginView(APIView):
                 status=status.HTTP_401_UNAUTHORIZED,
             )
 
-        # Password matched — now check disabled / admin-locked status (no leak on wrong password!)
         if not user.is_active or user.is_locked_by_admin:
             return Response(
                 {
@@ -110,7 +113,6 @@ class LoginView(APIView):
                 status=status.HTTP_403_FORBIDDEN,
             )
 
-        # Successful login: clear lockout counters and update last_login
         user.failed_login_attempts = 0
         user.locked_until = None
         user.last_login = now
@@ -171,11 +173,21 @@ class ChangePasswordView(APIView):
 
 class UserManagementViewSet(viewsets.ModelViewSet):
     """
-    Sys Admin: full user CRUD + role assignment + reset/unlock any user.
+    Sys Admin: full user CRUD (single & bulk multi-role), editing with safety guardrails,
+    audit log viewer, password reset, and unlock.
     Technical Officer: list students, provision single/bulk student accounts, reset/unlock student accounts.
     """
 
     queryset = User.objects.prefetch_related('lab_roles__lab').all().order_by('username')
+    search_fields = ['username', 'email', 'first_name', 'last_name', 'student_or_staff_id', 'department']
+    filterset_fields = [
+        'is_active',
+        'is_student',
+        'is_chemist',
+        'is_academic_staff',
+        'is_sys_admin',
+        'is_locked_by_admin',
+    ]
 
     def get_permissions(self):
         if self.action in (
@@ -210,10 +222,12 @@ class UserManagementViewSet(viewsets.ModelViewSet):
     def get_serializer_class(self):
         if self.action == 'create':
             return AdminUserCreateSerializer
+        if self.action in ('update', 'partial_update'):
+            return AdminUserUpdateSerializer
         return UserProfileSerializer
 
     def create(self, request, *args, **kwargs):
-        serializer = self.get_serializer(data=request.data)
+        serializer = self.get_serializer(data=request.data, context={'request': request})
         serializer.is_valid(raise_exception=True)
         user = serializer.save()
         payload = UserProfileSerializer(user).data
@@ -222,9 +236,90 @@ class UserManagementViewSet(viewsets.ModelViewSet):
             payload['temporary_password'] = temp_pw
         return Response(payload, status=status.HTTP_201_CREATED)
 
+    def update(self, request, *args, **kwargs):
+        partial = kwargs.pop('partial', False)
+        instance = self.get_object()
+        serializer = self.get_serializer(
+            instance,
+            data=request.data,
+            partial=partial,
+            context={'request': request},
+        )
+        serializer.is_valid(raise_exception=True)
+        user = serializer.save()
+        return Response(UserProfileSerializer(user).data)
+
+    def perform_destroy(self, instance):
+        if instance.pk == self.request.user.pk:
+            raise ValidationError('You cannot delete your own account.')
+        if instance.effective_sys_admin and instance.is_active and not instance.is_locked_by_admin:
+            if not other_active_sys_admin_exists(instance.pk):
+                raise ValidationError('Cannot delete the last active System Administrator.')
+        state = snapshot_user_state(instance)
+        uname = instance.username
+        instance.delete()
+        record_account_audit(
+            target_user=None,
+            target_username=uname,
+            actor=self.request.user,
+            action=AccountAuditLog.ACTION_DELETED,
+            source=AccountAuditLog.SOURCE_UI_API,
+            summary=f'Deleted account {uname}.',
+            changes={'deleted_state': {'from': state, 'to': None}},
+        )
+
+    @action(detail=False, methods=['post'], url_path='bulk-provision', parser_classes=[MultiPartParser, FormParser])
+    def bulk_provision(self, request):
+        upload = request.FILES.get('file')
+        if not upload:
+            return Response(
+                {'detail': 'CSV or XLSX file is required under field "file".'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        dry_run = str(request.query_params.get('dry_run', 'false')).lower() in ('1', 'true', 'yes')
+        result = bulk_provision_accounts(
+            upload,
+            filename=getattr(upload, 'name', '') or '',
+            actor=request.user,
+            dry_run=dry_run,
+        )
+        if result['error_count'] > 0:
+            code = status.HTTP_200_OK if dry_run else status.HTTP_400_BAD_REQUEST
+        else:
+            code = status.HTTP_200_OK if dry_run else status.HTTP_201_CREATED
+        return Response(result, status=code)
+
+    @action(detail=False, methods=['get'], url_path='bulk-provision/template')
+    def bulk_provision_template(self, request):
+        output = (request.query_params.get('output') or 'xlsx').strip().lower()
+        data, content_type, filename = build_account_import_template_bytes(output=output)
+        resp = HttpResponse(data, content_type=content_type)
+        resp['Content-Disposition'] = f'attachment; filename="{filename}"'
+        return resp
+
+    @action(detail=False, methods=['get'], url_path='audit-logs')
+    def all_audit_logs(self, request):
+        qs = AccountAuditLog.objects.all()
+        action_filter = (request.query_params.get('action') or '').strip()
+        if action_filter:
+            qs = qs.filter(action=action_filter)
+        search = (request.query_params.get('search') or '').strip()
+        if search:
+            qs = qs.filter(target_username__icontains=search) | qs.filter(summary__icontains=search) | qs.filter(actor_username__icontains=search)
+        page = self.paginate_queryset(qs)
+        if page is not None:
+            return self.get_paginated_response(AccountAuditLogSerializer(page, many=True).data)
+        return Response(AccountAuditLogSerializer(qs, many=True).data)
+
+    @action(detail=True, methods=['get'], url_path='audit-logs')
+    def user_audit_logs(self, request, pk=None):
+        target = self.get_object()
+        qs = AccountAuditLog.objects.filter(target_username=target.username)
+        return Response(AccountAuditLogSerializer(qs, many=True).data)
+
     @action(detail=False, methods=['post'], url_path='students/provision')
     def provision_student(self, request):
-        serializer = StudentProvisionSerializer(data=request.data)
+        serializer = StudentProvisionSerializer(data=request.data, context={'request': request})
         serializer.is_valid(raise_exception=True)
         cred = serializer.save()
         user = User.objects.get(id=cred.user_id)
@@ -247,7 +342,7 @@ class UserManagementViewSet(viewsets.ModelViewSet):
         if not upload:
             return Response({'detail': 'CSV file is required under field "file".'}, status=status.HTTP_400_BAD_REQUEST)
         dry_run = str(request.query_params.get('dry_run', 'false')).lower() in ('1', 'true', 'yes')
-        result = bulk_provision_students_from_csv(upload, dry_run=dry_run)
+        result = bulk_provision_students_from_csv(upload, dry_run=dry_run, actor=request.user)
         if str(request.query_params.get('output', '')).lower() == 'pdf' and not dry_run:
             pdf_bytes = render_credential_slips_pdf(result['created'])
             resp = HttpResponse(pdf_bytes, content_type='application/pdf')
@@ -267,7 +362,7 @@ class UserManagementViewSet(viewsets.ModelViewSet):
                 or target.lab_roles.exists()
             ):
                 raise PermissionDenied('Technical Officers can only reset student accounts.')
-        cred = reset_user_password(target)
+        cred = reset_user_password(target, actor=request.user)
         return Response({
             'user_id': cred.user_id,
             'username': cred.username,
@@ -290,10 +385,23 @@ class UserManagementViewSet(viewsets.ModelViewSet):
                 or target.lab_roles.exists()
             ):
                 raise PermissionDenied('Technical Officers can only unlock student accounts.')
+        was_admin_locked = target.is_locked_by_admin
+        prev_attempts = target.failed_login_attempts
         target.failed_login_attempts = 0
         target.locked_until = None
         target.is_locked_by_admin = False
         target.save(update_fields=['failed_login_attempts', 'locked_until', 'is_locked_by_admin'])
+        record_account_audit(
+            target_user=target,
+            actor=request.user,
+            action=AccountAuditLog.ACTION_UNLOCKED,
+            source=AccountAuditLog.SOURCE_UI_API,
+            summary=f'Unlocked account {target.username}.',
+            changes={
+                'is_locked_by_admin': {'from': was_admin_locked, 'to': False},
+                'failed_login_attempts': {'from': prev_attempts, 'to': 0},
+            },
+        )
         return Response(UserProfileSerializer(target).data)
 
     @action(detail=False, methods=['post'], url_path='credential-slips', parser_classes=[JSONParser])
@@ -319,4 +427,25 @@ class LabRoleViewSet(viewsets.ModelViewSet):
     filterset_fields = ['user', 'lab', 'role']
 
     def perform_create(self, serializer):
-        serializer.save(created_by=self.request.user)
+        lr = serializer.save(created_by=self.request.user)
+        record_account_audit(
+            target_user=lr.user,
+            actor=self.request.user,
+            action=AccountAuditLog.ACTION_ROLES_CHANGED,
+            source=AccountAuditLog.SOURCE_UI_API,
+            summary=f'Granted lab role {lr.lab.code}:{lr.role} to {lr.user.username}.',
+            changes={'lab_role_added': {'from': None, 'to': f'{lr.lab.code}:{lr.role}'}},
+        )
+
+    def perform_destroy(self, instance):
+        user = instance.user
+        label = f'{instance.lab.code}:{instance.role}'
+        instance.delete()
+        record_account_audit(
+            target_user=user,
+            actor=self.request.user,
+            action=AccountAuditLog.ACTION_ROLES_CHANGED,
+            source=AccountAuditLog.SOURCE_UI_API,
+            summary=f'Removed lab role {label} from {user.username}.',
+            changes={'lab_role_removed': {'from': label, 'to': None}},
+        )

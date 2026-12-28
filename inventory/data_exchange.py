@@ -8,8 +8,15 @@ from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.utils import timezone
 
-from accounts.models import LabRole
-from accounts.services import generate_random_password, generate_unique_username
+from accounts.models import AccountAuditLog, LabRole
+from accounts.services import (
+    generate_random_password,
+    generate_unique_username,
+    parse_lab_roles_string,
+    record_account_audit,
+    record_user_diff_audit,
+    snapshot_user_state,
+)
 from equipment.models import CheckoutRecord, EquipmentAsset
 from labs.models import CabinetType, Lab, Location
 from usage.models import ContainerCheckout, UsageLog
@@ -193,6 +200,18 @@ ENTITY_SPECS = [
         ],
         'sample': [],
     },
+    {
+        'key': 'account_audits',
+        'label': 'Account Audit Logs (Audit)',
+        'sheet': 'Account Audits',
+        'importable': False,
+        'exportable': True,
+        'headers': [
+            'id', 'created_at', 'action', 'target_username', 'actor_username',
+            'source', 'summary', 'changes',
+        ],
+        'sample': [],
+    },
 ]
 
 SPEC_BY_KEY = {s['key']: s for s in ENTITY_SPECS}
@@ -223,6 +242,8 @@ def can_user_export_entity(user, key: str) -> bool:
         return False
     if key not in SPEC_BY_KEY:
         return False
+    if key == 'account_audits':
+        return bool(user.effective_sys_admin)
     if user.effective_sys_admin or user.is_chemist or user.is_academic_staff:
         return True
     if user.is_any_technical_officer():
@@ -454,6 +475,14 @@ def _export_entity_rows(entity_key: str, *, user, lab_ids: list[int] | None, sta
                 e.entry_type, _fmt_decimal(e.delta_quantity),
                 _fmt_decimal(e.before_quantity), _fmt_decimal(e.after_quantity),
                 e.unit, e.actor.username, e.source_reference, e.note,
+            ])
+    elif entity_key == 'account_audits':
+        import json
+        for log in AccountAuditLog.objects.all().order_by('-created_at'):
+            rows.append([
+                log.id, log.created_at.isoformat(), log.action,
+                log.target_username, log.actor_username,
+                log.source, log.summary, json.dumps(log.changes or {}),
             ])
     return rows
 
@@ -792,7 +821,15 @@ def _import_users_rows(rows, *, actor, dry_run, existing_mode):
             errors.append({'row': rn, 'error': 'Technical Officers can only import pure student accounts.'})
             continue
 
-        existing = (User.objects.filter(username=username).first() if username else None) or User.objects.filter(email__iexact=email).first()
+        lab_pairs = []
+        if actor.effective_sys_admin and lab_roles_raw:
+            lab_pairs, lr_errors = parse_lab_roles_string(lab_roles_raw)
+            if lr_errors:
+                for msg in lr_errors:
+                    errors.append({'row': rn, 'error': msg})
+                continue
+
+        existing = (User.objects.filter(username__iexact=username).first() if username else None) or User.objects.filter(email__iexact=email).first()
         if existing and existing_mode == 'error':
             errors.append({'row': rn, 'error': f'User "{username or email}" already exists.'})
             continue
@@ -805,6 +842,7 @@ def _import_users_rows(rows, *, actor, dry_run, existing_mode):
             continue
 
         if existing:
+            before_state = snapshot_user_state(existing)
             existing.first_name = _s(r, 'first_name')
             existing.last_name = _s(r, 'last_name')
             existing.student_or_staff_id = _s(r, 'student_or_staff_id')
@@ -818,6 +856,16 @@ def _import_users_rows(rows, *, actor, dry_run, existing_mode):
                 existing.is_sys_admin = is_sys_admin
             existing.save()
             user_obj = existing
+            if actor.effective_sys_admin and lab_pairs:
+                for lab, rname in lab_pairs:
+                    LabRole.objects.get_or_create(user=user_obj, lab=lab, role=rname, defaults={'created_by': actor})
+            record_user_diff_audit(
+                target_user=user_obj,
+                before=before_state,
+                after=snapshot_user_state(user_obj),
+                actor=actor,
+                source=AccountAuditLog.SOURCE_DATA_EXCHANGE,
+            )
             updated += 1
         else:
             uname = generate_unique_username(preferred=username, email=email, student_id=_s(r, 'student_or_staff_id'), full_name=display_name)
@@ -839,6 +887,21 @@ def _import_users_rows(rows, *, actor, dry_run, existing_mode):
             )
             user_obj.set_password(temp_pw)
             user_obj.save()
+            if actor.effective_sys_admin and lab_pairs:
+                for lab, rname in lab_pairs:
+                    LabRole.objects.get_or_create(user=user_obj, lab=lab, role=rname, defaults={'created_by': actor})
+            state = snapshot_user_state(user_obj)
+            record_account_audit(
+                target_user=user_obj,
+                actor=actor,
+                action=AccountAuditLog.ACTION_CREATED,
+                source=AccountAuditLog.SOURCE_DATA_EXCHANGE,
+                summary=f'Imported account {user_obj.username} via Data Exchange.',
+                changes={
+                    'email': {'from': None, 'to': state['email']},
+                    'lab_roles': {'from': None, 'to': state['lab_roles']},
+                },
+            )
             created += 1
             created_credentials.append({
                 'user_id': user_obj.id,
@@ -848,16 +911,6 @@ def _import_users_rows(rows, *, actor, dry_run, existing_mode):
                 'email': user_obj.email,
                 'temporary_password': temp_pw,
             })
-
-        if actor.effective_sys_admin and lab_roles_raw:
-            for pair in lab_roles_raw.split(';'):
-                pair = pair.strip()
-                if ':' not in pair:
-                    continue
-                lcode, rname = [x.strip() for x in pair.split(':', 1)]
-                lab = Lab.objects.filter(code__iexact=lcode).first()
-                if lab and rname in (LabRole.ROLE_TECHNICAL_OFFICER, LabRole.ROLE_LAB_ATTENDANT):
-                    LabRole.objects.get_or_create(user=user_obj, lab=lab, role=rname, defaults={'created_by': actor})
 
     return {
         'valid_count': len(preview),

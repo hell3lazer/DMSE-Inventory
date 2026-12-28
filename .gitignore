@@ -10,6 +10,9 @@ logs/
 node_modules/
 app/node_modules/
 app/dist/
+static_new/
+staticfiles/
+deploy/iis/*.cer
 media/sds/
 media/labels/
 .pytest_cache/
