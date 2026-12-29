@@ -7,6 +7,7 @@ from .data_exchange_views import (
     DataExchangeImportView,
     DataExchangeTemplateView,
 )
+from .maintenance import BulkDeleteView, DatabaseResetView
 from .views import (
     ContainerViewSet,
     DuplicatesMergeView,
@@ -39,5 +40,7 @@ urlpatterns = [
     path('data-exchange/export/', DataExchangeExportView.as_view(), name='data-exchange-export'),
     path('duplicates/', DuplicatesView.as_view(), name='duplicates-list'),
     path('duplicates/merge/', DuplicatesMergeView.as_view(), name='duplicates-merge'),
+    path('system/bulk-delete/', BulkDeleteView.as_view(), name='system-bulk-delete'),
+    path('system/database-reset/', DatabaseResetView.as_view(), name='system-database-reset'),
     path('', include(router.urls)),
 ]

@@ -54,6 +54,29 @@ api.interceptors.response.use(
 
 export default api
 
+export async function fetchAllPages(url, params = {}) {
+  const results = []
+  let page = 1
+  const pageSize = params.page_size || 1000
+  const maxPages = 20
+
+  while (page <= maxPages) {
+    const { data } = await api.get(url, {
+      params: { ...params, page, page_size: pageSize }
+    })
+    if (Array.isArray(data)) {
+      return data
+    }
+    const items = data?.results || []
+    results.push(...items)
+    if (!data?.next || items.length === 0) {
+      break
+    }
+    page += 1
+  }
+  return results
+}
+
 export function extractErrorMessage(err, fallback = 'Request failed') {
   const data = err?.response?.data
   if (!data) return err?.message || fallback

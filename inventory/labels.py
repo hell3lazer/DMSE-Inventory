@@ -40,6 +40,28 @@ LABEL_PRESETS = {
         'gap_x_mm': 0.0,
         'gap_y_mm': 0.0,
     },
+    # Mini 6x13 sheet (78 labels per A4 sheet, 31.0 x 21.0 mm)
+    'a4_6x13': {
+        'cols': 6,
+        'rows': 13,
+        'label_w_mm': 31.0,
+        'label_h_mm': 21.0,
+        'margin_left_mm': 8.25,
+        'margin_top_mm': 12.0,
+        'gap_x_mm': 1.5,
+        'gap_y_mm': 0.0,
+    },
+    # Micro 6x16 sheet (96 labels per A4 sheet, 30.0 x 16.5 mm)
+    'a4_6x16': {
+        'cols': 6,
+        'rows': 16,
+        'label_w_mm': 30.0,
+        'label_h_mm': 16.5,
+        'margin_left_mm': 10.0,
+        'margin_top_mm': 16.5,
+        'gap_x_mm': 2.0,
+        'gap_y_mm': 0.0,
+    },
 }
 
 
@@ -141,18 +163,31 @@ def render_container_labels_pdf(
             code_font_size = 11.5
             text_gap = 2.6 * mm
             pad_v = 3.5 * mm
+            pad_h = 3.5 * mm
         elif preset == 'a4_4x10':
             code_font_size = 7.2
             text_gap = 1.4 * mm
             pad_v = 1.8 * mm
+            pad_h = 1.8 * mm
+        elif preset == 'a4_6x13':
+            code_font_size = 5.4
+            text_gap = 1.0 * mm
+            pad_v = 1.3 * mm
+            pad_h = 1.3 * mm
+        elif preset == 'a4_6x16':
+            code_font_size = 4.9
+            text_gap = 0.8 * mm
+            pad_v = 1.0 * mm
+            pad_h = 1.0 * mm
         else:  # avery_l7160
             code_font_size = 9.0
             text_gap = 2.0 * mm
             pad_v = 2.6 * mm
+            pad_h = 2.6 * mm
 
         max_qr_h = label_h - (2 * pad_v) - code_font_size - text_gap
-        max_qr_w = label_w - (2 * pad_v)
-        qr_size = max(12 * mm, min(max_qr_h, max_qr_w))
+        max_qr_w = label_w - (2 * pad_h)
+        qr_size = max(9.5 * mm, min(max_qr_h, max_qr_w))
         block_h = qr_size + text_gap + code_font_size
         block_bottom = y + (label_h - block_h) / 2.0
 

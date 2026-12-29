@@ -18,6 +18,13 @@
           v-model:sort-by="checkoutPag.sortBy"
           v-model:descending="checkoutPag.descending"
         />
+        <q-btn
+          v-if="auth.canAdjustOrImport && tab === 'assets' && selectedAssets.length > 0"
+          color="negative"
+          icon="delete_sweep"
+          :label="`Delete Selected (${selectedAssets.length})`"
+          @click="bulkDeleteOpen = true"
+        />
         <q-btn v-if="auth.canAdjustOrImport" class="dmse-gradient-btn" icon="add" label="Register Equipment" @click="openAssetDialog()" />
       </div>
     </div>
@@ -29,7 +36,17 @@
 
     <q-tab-panels v-model="tab" animated class="bg-transparent">
       <q-tab-panel name="assets" class="q-pa-none">
-        <q-table :rows="assets" :columns="assetColumns" row-key="id" v-model:pagination="assetPag" flat class="dmse-table" :grid="$q.screen.lt.md">
+        <q-table
+          :rows="assets"
+          :columns="assetColumns"
+          row-key="id"
+          :selection="auth.canAdjustOrImport ? 'multiple' : 'none'"
+          v-model:selected="selectedAssets"
+          v-model:pagination="assetPag"
+          flat
+          class="dmse-table"
+          :grid="$q.screen.lt.md"
+        >
           <template v-slot:body-cell-status="props">
             <q-td :props="props">
               <q-badge :color="props.row.status === 'available' ? 'positive' : 'warning'">{{ props.row.status }}</q-badge>
@@ -84,20 +101,30 @@
         </q-card-actions>
       </q-card>
     </q-dialog>
+    <BulkDeleteDialog
+      v-model="bulkDeleteOpen"
+      entity="equipment"
+      entity-label="equipment asset(s)"
+      :items="selectedAssets"
+      @deleted="onBulkDeleted"
+    />
   </q-page>
 </template>
 
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { useQuasar } from 'quasar'
-import api, { extractErrorMessage } from '../services/api'
+import api, { extractErrorMessage, fetchAllPages } from '../services/api'
 import { useAuthStore } from '../stores/auth'
+import BulkDeleteDialog from '../components/BulkDeleteDialog.vue'
 import VisualizerSortBar from '../components/VisualizerSortBar.vue'
 
 const auth = useAuthStore()
 const $q = useQuasar()
 const tab = ref('assets')
 const assets = ref([])
+const selectedAssets = ref([])
+const bulkDeleteOpen = ref(false)
 const checkouts = ref([])
 const items = ref([])
 const labs = ref([])
@@ -131,16 +158,21 @@ const equipmentItems = computed(() => items.value.filter((i) => i.item_type === 
 
 async function loadAll() {
   const reqs = [
-    api.get('/equipment-assets/', { params: { page_size: 200 } }),
-    api.get('/items/', { params: { page_size: 200 } }),
-    api.get('/labs/')
+    fetchAllPages('/equipment-assets/'),
+    fetchAllPages('/items/'),
+    fetchAllPages('/labs/')
   ]
-  if (!auth.isGuest) reqs.push(api.get('/equipment-checkouts/', { params: { page_size: 200 } }))
+  if (!auth.isGuest) reqs.push(fetchAllPages('/equipment-checkouts/'))
   const res = await Promise.all(reqs)
-  assets.value = res[0].data.results || res[0].data
-  items.value = res[1].data.results || res[1].data
-  labs.value = res[2].data.results || res[2].data
-  checkouts.value = res[3] ? (res[3].data.results || res[3].data) : []
+  assets.value = res[0]
+  items.value = res[1]
+  labs.value = res[2]
+  checkouts.value = res[3] || []
+}
+
+function onBulkDeleted() {
+  selectedAssets.value = []
+  loadAll()
 }
 
 function openAssetDialog(row = null) {

@@ -63,7 +63,17 @@
             <div class="text-subtitle1 text-weight-bold">
               Containers & Blank QRs ({{ containers.length }}) · Selected: {{ selected.length }}
             </div>
-            <q-btn v-if="selected.length" flat dense color="grey-7" label="Clear Selection" @click="selected = []" />
+            <div class="row q-gutter-xs items-center">
+              <q-btn
+                v-if="selected.length && auth.canAdjustOrImport"
+                dense
+                color="negative"
+                icon="delete_sweep"
+                :label="`Delete Selected (${selected.length})`"
+                @click="bulkDeleteOpen = true"
+              />
+              <q-btn v-if="selected.length" flat dense color="grey-7" label="Clear Selection" @click="selected = []" />
+            </div>
           </q-card-section>
 
           <q-table
@@ -112,11 +122,11 @@
               v-model.number="batchCount"
               type="number"
               min="1"
-              max="200"
+              max="1000"
               outlined
               dense
-              label="Number of QR Stickers (1–200) *"
-              :rules="[(v) => (v >= 1 && v <= 200) || 'Enter 1 to 200']"
+              label="Number of QR Stickers (1–1,000) *"
+              :rules="[(v) => (v >= 1 && v <= 1000) || 'Enter 1 to 1,000']"
               hide-bottom-space
             />
           </div>
@@ -156,7 +166,7 @@
             class="full-width dmse-gradient-btn"
             icon="qr_code_2"
             :label="`Generate & Print ${batchCount || 0} Blank QR${batchCount === 1 ? '' : 's'}`"
-            :disable="!batchCount || batchCount < 1 || batchCount > 200"
+            :disable="!batchCount || batchCount < 1 || batchCount > 1000"
             :loading="generatingBatch"
             @click="preprintBatch"
           />
@@ -212,19 +222,30 @@
     </div>
 
     <QrPreviewDialog v-model="qrDialog" :container="previewContainer" />
+    <BulkDeleteDialog
+      v-model="bulkDeleteOpen"
+      entity="containers"
+      entity-label="container(s) / QR sticker(s)"
+      :items="selected"
+      @deleted="onBulkDeleted"
+    />
   </q-page>
 </template>
 
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { useQuasar } from 'quasar'
-import api, { extractErrorMessage } from '../services/api'
+import api, { extractErrorMessage, fetchAllPages } from '../services/api'
+import { useAuthStore } from '../stores/auth'
 import QrPreviewDialog from '../components/QrPreviewDialog.vue'
+import BulkDeleteDialog from '../components/BulkDeleteDialog.vue'
 import VisualizerSortBar from '../components/VisualizerSortBar.vue'
 
+const auth = useAuthStore()
 const $q = useQuasar()
 const containers = ref([])
 const selected = ref([])
+const bulkDeleteOpen = ref(false)
 const loading = ref(false)
 const search = ref('')
 const labFilter = ref(null)
@@ -247,10 +268,12 @@ const previewContainer = ref(null)
 const presetOptions = [
   { label: 'Avery L7160 (3 × 7 = 21 labels/sheet)', value: 'avery_l7160' },
   { label: 'High-Density Small (4 × 10 = 40 labels/sheet)', value: 'a4_4x10' },
+  { label: 'Mini Stickers (6 × 13 = 78 labels/sheet, 31×21mm)', value: 'a4_6x13' },
+  { label: 'Micro Stickers (6 × 16 = 96 labels/sheet, 30×16.5mm)', value: 'a4_6x16' },
   { label: 'Large Bottle Labels (2 × 5 = 10 labels/sheet)', value: 'a4_2x5' }
 ]
 
-const pagination = ref({ sortBy: 'container_code', descending: false, rowsPerPage: 15 })
+const pagination = ref({ sortBy: 'container_code', descending: false, rowsPerPage: 25 })
 const sortOptions = [
   { label: 'Container Code', value: 'container_code' },
   { label: 'Chemical / Item', value: 'item_name' },
@@ -259,8 +282,19 @@ const sortOptions = [
   { label: 'Expiry Date', value: 'expiry_date' }
 ]
 
-const gridCols = computed(() => (preset.value === 'a4_4x10' ? 4 : (preset.value === 'a4_2x5' ? 2 : 3)))
-const totalSlots = computed(() => (preset.value === 'a4_4x10' ? 40 : (preset.value === 'a4_2x5' ? 10 : 21)))
+const gridCols = computed(() => {
+  if (preset.value === 'a4_6x13' || preset.value === 'a4_6x16') return 6
+  if (preset.value === 'a4_4x10') return 4
+  if (preset.value === 'a4_2x5') return 2
+  return 3
+})
+const totalSlots = computed(() => {
+  if (preset.value === 'a4_6x16') return 96
+  if (preset.value === 'a4_6x13') return 78
+  if (preset.value === 'a4_4x10') return 40
+  if (preset.value === 'a4_2x5') return 10
+  return 21
+})
 
 const columns = [
   { name: 'container_code', label: 'Code', field: 'container_code', align: 'left', sortable: true },
@@ -287,18 +321,19 @@ function slotStyle(idx) {
 async function loadContainers() {
   loading.value = true
   try {
-    const { data } = await api.get('/containers/', {
-      params: {
-        search: search.value || undefined,
-        lab: labFilter.value || undefined,
-        status: statusFilter.value || undefined,
-        page_size: 200
-      }
+    containers.value = await fetchAllPages('/containers/', {
+      search: search.value || undefined,
+      lab: labFilter.value || undefined,
+      status: statusFilter.value || undefined
     })
-    containers.value = data.results || data
   } finally {
     loading.value = false
   }
+}
+
+function onBulkDeleted() {
+  selected.value = []
+  loadContainers()
 }
 
 function selectAllVisible() {
@@ -373,7 +408,6 @@ async function downloadPdf() {
 
 onMounted(async () => {
   loadContainers()
-  const { data } = await api.get('/labs/')
-  labOptions.value = data.results || data
+  labOptions.value = await fetchAllPages('/labs/')
 })
 </script>

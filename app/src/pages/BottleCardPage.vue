@@ -425,7 +425,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useQuasar } from 'quasar'
-import api, { extractErrorMessage } from '../services/api'
+import api, { extractErrorMessage, fetchAllPages } from '../services/api'
 import { useAuthStore } from '../stores/auth'
 import QrPreviewDialog from '../components/QrPreviewDialog.vue'
 
@@ -532,12 +532,12 @@ async function loadBottle() {
     if (bRes.data.status === 'unassigned') {
       assignForm.value.lab = bRes.data.lab || null
       if (auth.canReviewLogs) {
-        const [iRes, locRes] = await Promise.all([
-          api.get('/items/', { params: { page_size: 200 } }),
-          api.get('/locations/', { params: { page_size: 200 } })
+        const [itemsData, locsData] = await Promise.all([
+          fetchAllPages('/items/'),
+          fetchAllPages('/locations/')
         ])
-        items.value = iRes.data.results || iRes.data
-        locations.value = locRes.data.results || locRes.data
+        items.value = itemsData
+        locations.value = locsData
       }
     } else {
       unit.value = bRes.data.unit

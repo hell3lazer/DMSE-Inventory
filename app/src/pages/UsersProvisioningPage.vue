@@ -73,6 +73,13 @@
         </q-tabs>
       </div>
       <div class="col-12 col-md-auto row q-gutter-sm items-center">
+        <q-btn
+          v-if="auth.isSysAdmin && selectedUsers.length > 0"
+          color="negative"
+          icon="delete_sweep"
+          :label="`Delete Selected (${selectedUsers.length})`"
+          @click="bulkDeleteOpen = true"
+        />
         <q-input
           v-model="searchQuery"
           outlined
@@ -94,6 +101,8 @@
       :columns="columns"
       row-key="id"
       :loading="loading"
+      :selection="auth.isSysAdmin ? 'multiple' : 'none'"
+      v-model:selected="selectedUsers"
       :grid="$q.screen.lt.md"
       v-model:pagination="userPag"
       flat
@@ -662,18 +671,29 @@
         </q-card-actions>
       </q-card>
     </q-dialog>
+    <BulkDeleteDialog
+      v-model="bulkDeleteOpen"
+      entity="users"
+      entity-label="account(s)"
+      :items="selectedUsers"
+      @deleted="onBulkDeleted"
+    />
   </q-page>
 </template>
 
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { useQuasar } from 'quasar'
-import api, { extractErrorMessage } from '../services/api'
+import api, { extractErrorMessage, fetchAllPages } from '../services/api'
 import { useAuthStore } from '../stores/auth'
+import BulkDeleteDialog from '../components/BulkDeleteDialog.vue'
 import VisualizerSortBar from '../components/VisualizerSortBar.vue'
 
 const auth = useAuthStore()
 const $q = useQuasar()
+
+const selectedUsers = ref([])
+const bulkDeleteOpen = ref(false)
 
 const userPag = ref({ sortBy: 'username', descending: false, rowsPerPage: 25 })
 const userSortOpts = [
@@ -856,17 +876,20 @@ function addLabRoleToForm(form) {
 async function loadUsers() {
   loading.value = true
   try {
-    const { data } = await api.get('/users/', { params: { page_size: 500 } })
-    users.value = data.results || data
+    users.value = await fetchAllPages('/users/')
   } finally {
     loading.value = false
   }
 }
 
+function onBulkDeleted() {
+  selectedUsers.value = []
+  loadUsers()
+}
+
 async function loadLabs() {
   try {
-    const { data } = await api.get('/labs/', { params: { page_size: 200 } })
-    labs.value = data.results || data
+    labs.value = await fetchAllPages('/labs/')
   } catch {
     labs.value = []
   }

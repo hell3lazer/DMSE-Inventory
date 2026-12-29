@@ -10,6 +10,13 @@
       <div class="row q-gutter-sm items-center">
         <q-input v-model="search" dense outlined clearable placeholder="Search name, CAS, SKU..." debounce="300" @update:model-value="loadItems" />
         <VisualizerSortBar :options="sortOptions" v-model:sort-by="pagination.sortBy" v-model:descending="pagination.descending" />
+        <q-btn
+          v-if="auth.canManageCatalogue && selected.length > 0"
+          color="negative"
+          icon="delete_sweep"
+          :label="`Delete Selected (${selected.length})`"
+          @click="bulkDeleteOpen = true"
+        />
         <q-btn v-if="auth.canManageCatalogue" class="dmse-gradient-btn" icon="add" label="Add Chemical / Item" @click="openCreate" />
       </div>
     </div>
@@ -19,6 +26,8 @@
       :columns="columns"
       row-key="id"
       :loading="loading"
+      :selection="auth.canManageCatalogue ? 'multiple' : 'none'"
+      v-model:selected="selected"
       v-model:pagination="pagination"
       :grid="$q.screen.lt.md"
       flat
@@ -103,20 +112,30 @@
         </q-card-actions>
       </q-card>
     </q-dialog>
+    <BulkDeleteDialog
+      v-model="bulkDeleteOpen"
+      entity="items"
+      entity-label="catalogue item(s)"
+      :items="selected"
+      @deleted="onBulkDeleted"
+    />
   </q-page>
 </template>
 
 <script setup>
 import { onMounted, ref } from 'vue'
 import { useQuasar } from 'quasar'
-import api, { extractErrorMessage } from '../services/api'
+import api, { extractErrorMessage, fetchAllPages } from '../services/api'
 import { useAuthStore } from '../stores/auth'
+import BulkDeleteDialog from '../components/BulkDeleteDialog.vue'
 import VisualizerSortBar from '../components/VisualizerSortBar.vue'
 
 const auth = useAuthStore()
 const $q = useQuasar()
 
 const items = ref([])
+const selected = ref([])
+const bulkDeleteOpen = ref(false)
 const storageGroups = ref([])
 const loading = ref(false)
 const search = ref('')
@@ -151,11 +170,15 @@ const columns = [
 async function loadItems() {
   loading.value = true
   try {
-    const { data } = await api.get('/items/', { params: { search: search.value || undefined, page_size: 200 } })
-    items.value = data.results || data
+    items.value = await fetchAllPages('/items/', { search: search.value || undefined })
   } finally {
     loading.value = false
   }
+}
+
+function onBulkDeleted() {
+  selected.value = []
+  loadItems()
 }
 
 function openCreate() {
@@ -247,7 +270,6 @@ function deleteItem(row) {
 
 onMounted(async () => {
   loadItems()
-  const { data } = await api.get('/storage-groups/')
-  storageGroups.value = data.results || data
+  storageGroups.value = await fetchAllPages('/storage-groups/')
 })
 </script>

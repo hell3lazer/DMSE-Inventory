@@ -323,7 +323,7 @@ class Container(models.Model):
     history = HistoricalRecords()
 
     class Meta:
-        ordering = ['-created_at', 'container_code']
+        ordering = ['container_code', 'id']
 
     def clean(self):
         if self.location_id and not self.lab_id:

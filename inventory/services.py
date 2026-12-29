@@ -130,8 +130,8 @@ def receive_container(*, actor, location=None, **container_kwargs) -> tuple[Cont
 @transaction.atomic
 def preprint_unassigned_containers(*, actor, count: int, lab=None, prefix: str = 'DMSE-CH', notes: str = '') -> list[Container]:
     """Reserve `count` blank/unassigned container records with unique sequential codes for pre-printing QR stickers."""
-    if count < 1 or count > 200:
-        raise ValidationError('Batch count must be between 1 and 200.')
+    if count < 1 or count > 1000:
+        raise ValidationError('Batch count must be between 1 and 1000.')
     prefix_clean = (prefix or 'DMSE-CH').strip().upper()
     if prefix_clean not in ('DMSE-CH', 'DMSE-LB'):
         prefix_clean = 'DMSE-CH'

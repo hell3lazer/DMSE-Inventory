@@ -51,7 +51,14 @@
           @click="printDialog = true"
         />
         <q-btn
-          v-else-if="auth.canPrintQR"
+          v-if="auth.canAdjustOrImport && selected.length > 0"
+          color="negative"
+          icon="delete_sweep"
+          :label="`Delete Selected (${selected.length})`"
+          @click="bulkDeleteOpen = true"
+        />
+        <q-btn
+          v-else-if="auth.canPrintQR && selected.length === 0"
           outline
           color="secondary"
           icon="qr_code_2"
@@ -266,6 +273,8 @@
             :options="[
               { label: 'Avery L7160 (3×7 = 21/sheet)', value: 'avery_l7160' },
               { label: 'High-Density Small (4×10 = 40/sheet)', value: 'a4_4x10' },
+              { label: 'Mini Stickers (6×13 = 78/sheet, 31×21mm)', value: 'a4_6x13' },
+              { label: 'Micro Stickers (6×16 = 96/sheet, 30×16.5mm)', value: 'a4_6x16' },
               { label: 'Large Labels (2×5 = 10/sheet)', value: 'a4_2x5' }
             ]"
             emit-value
@@ -297,15 +306,23 @@
     </q-dialog>
 
     <QrPreviewDialog v-model="qrPreviewOpen" :container="qrPreviewTarget" />
+    <BulkDeleteDialog
+      v-model="bulkDeleteOpen"
+      entity="containers"
+      entity-label="container(s)"
+      :items="selected"
+      @deleted="onBulkDeleted"
+    />
   </q-page>
 </template>
 
 <script setup>
 import { onMounted, ref } from 'vue'
 import { useQuasar } from 'quasar'
-import api, { extractErrorMessage } from '../services/api'
+import api, { extractErrorMessage, fetchAllPages } from '../services/api'
 import { useAuthStore } from '../stores/auth'
 import QrPreviewDialog from '../components/QrPreviewDialog.vue'
+import BulkDeleteDialog from '../components/BulkDeleteDialog.vue'
 import VisualizerSortBar from '../components/VisualizerSortBar.vue'
 
 const auth = useAuthStore()
@@ -313,6 +330,7 @@ const $q = useQuasar()
 
 const containers = ref([])
 const selected = ref([])
+const bulkDeleteOpen = ref(false)
 const loading = ref(false)
 const search = ref('')
 const labFilter = ref(null)
@@ -385,29 +403,33 @@ function filteredLocations(labId) {
 async function loadContainers() {
   loading.value = true
   try {
-    const { data } = await api.get('/containers/', {
-      params: {
-        search: search.value || undefined,
-        lab: labFilter.value || undefined,
-        status: statusFilter.value || undefined,
-        page_size: 200
-      }
+    containers.value = await fetchAllPages('/containers/', {
+      search: search.value || undefined,
+      lab: labFilter.value || undefined,
+      status: statusFilter.value || undefined
     })
-    containers.value = data.results || data
   } finally {
     loading.value = false
   }
 }
 
+function onBulkDeleted() {
+  selected.value = []
+  loadContainers()
+}
+
 async function loadLookups() {
-  const [iRes, lRes, locRes] = await Promise.all([api.get('/items/', { params: { page_size: 200 } }), api.get('/labs/'), api.get('/locations/', { params: { page_size: 200 } })])
-  items.value = iRes.data.results || iRes.data
-  labs.value = lRes.data.results || lRes.data
-  locations.value = locRes.data.results || locRes.data
+  const [itemsData, labsData, locsData] = await Promise.all([
+    fetchAllPages('/items/'),
+    fetchAllPages('/labs/'),
+    fetchAllPages('/locations/')
+  ])
+  items.value = itemsData
+  labs.value = labsData
+  locations.value = locsData
   if (!auth.isGuest) {
     try {
-      const sRes = await api.get('/suppliers/', { params: { page_size: 200 } })
-      suppliers.value = sRes.data.results || sRes.data
+      suppliers.value = await fetchAllPages('/suppliers/')
     } catch {
       suppliers.value = []
     }

@@ -32,10 +32,17 @@
     <q-tab-panels v-model="tab" animated class="bg-transparent">
       <!-- TAB 1: LABS -->
       <q-tab-panel name="labs" class="q-pa-none">
-        <div class="row justify-end q-mb-sm">
+        <div class="row items-center justify-between q-mb-sm">
+          <q-btn
+            v-if="auth.isSysAdmin && selectedLabs.length"
+            dense color="negative" icon="delete_sweep"
+            :label="`Delete Selected (${selectedLabs.length})`"
+            @click="openBulkDelete('labs', 'lab(s)', selectedLabs)"
+          />
+          <q-space />
           <VisualizerSortBar :options="labSortOpts" v-model:sort-by="labPag.sortBy" v-model:descending="labPag.descending" />
         </div>
-        <q-table :rows="filteredLabs" :columns="labColumns" row-key="id" v-model:pagination="labPag" flat class="dmse-table" :grid="$q.screen.lt.md">
+        <q-table :rows="filteredLabs" :columns="labColumns" row-key="id" :selection="auth.isSysAdmin ? 'multiple' : 'none'" v-model:selected="selectedLabs" v-model:pagination="labPag" flat class="dmse-table" :grid="$q.screen.lt.md">
           <template v-slot:body-cell-is_active="props">
             <q-td :props="props">
               <q-badge :color="props.row.is_active ? 'positive' : 'grey'">{{ props.row.is_active ? 'Active' : 'Inactive' }}</q-badge>
@@ -52,10 +59,17 @@
 
       <!-- TAB 2: LOCATIONS -->
       <q-tab-panel name="locations" class="q-pa-none">
-        <div class="row justify-end q-mb-sm">
+        <div class="row items-center justify-between q-mb-sm">
+          <q-btn
+            v-if="auth.canAdjustOrImport && selectedLocs.length"
+            dense color="negative" icon="delete_sweep"
+            :label="`Delete Selected (${selectedLocs.length})`"
+            @click="openBulkDelete('locations', 'location(s)', selectedLocs)"
+          />
+          <q-space />
           <VisualizerSortBar :options="locSortOpts" v-model:sort-by="locPag.sortBy" v-model:descending="locPag.descending" />
         </div>
-        <q-table :rows="filteredLocations" :columns="locationColumns" row-key="id" v-model:pagination="locPag" flat class="dmse-table" :grid="$q.screen.lt.md">
+        <q-table :rows="filteredLocations" :columns="locationColumns" row-key="id" :selection="auth.canAdjustOrImport ? 'multiple' : 'none'" v-model:selected="selectedLocs" v-model:pagination="locPag" flat class="dmse-table" :grid="$q.screen.lt.md">
           <template v-slot:body-cell-is_active="props">
             <q-td :props="props">
               <q-badge :color="props.row.is_active ? 'positive' : 'grey'">{{ props.row.is_active ? 'Active' : 'Inactive' }}</q-badge>
@@ -72,10 +86,17 @@
 
       <!-- TAB 3: CABINET TYPES -->
       <q-tab-panel name="cabinets" class="q-pa-none">
-        <div class="row justify-end q-mb-sm">
+        <div class="row items-center justify-between q-mb-sm">
+          <q-btn
+            v-if="auth.canManageCatalogue && selectedCabs.length"
+            dense color="negative" icon="delete_sweep"
+            :label="`Delete Selected (${selectedCabs.length})`"
+            @click="openBulkDelete('cabinet_types', 'cabinet type(s)', selectedCabs)"
+          />
+          <q-space />
           <VisualizerSortBar :options="cabSortOpts" v-model:sort-by="cabPag.sortBy" v-model:descending="cabPag.descending" />
         </div>
-        <q-table :rows="filteredCabinets" :columns="cabinetColumns" row-key="id" v-model:pagination="cabPag" flat class="dmse-table" :grid="$q.screen.lt.md">
+        <q-table :rows="filteredCabinets" :columns="cabinetColumns" row-key="id" :selection="auth.canManageCatalogue ? 'multiple' : 'none'" v-model:selected="selectedCabs" v-model:pagination="cabPag" flat class="dmse-table" :grid="$q.screen.lt.md">
           <template v-slot:body-cell-is_active="props">
             <q-td :props="props">
               <q-badge :color="props.row.is_active ? 'positive' : 'grey'">{{ props.row.is_active ? 'Active' : 'Inactive' }}</q-badge>
@@ -93,11 +114,19 @@
       <!-- TAB 4: STORAGE GROUPS, RULES & SUPPLIERS -->
       <q-tab-panel name="rules" class="q-pa-none q-gutter-md">
         <q-card class="dmse-card" flat>
-          <q-card-section class="row items-center justify-between">
-            <div class="text-subtitle1 text-weight-bold">Storage Groups ({{ storageGroups.length }})</div>
+          <q-card-section class="row items-center justify-between q-gutter-sm">
+            <div class="row items-center q-gutter-sm">
+              <div class="text-subtitle1 text-weight-bold">Storage Groups ({{ storageGroups.length }})</div>
+              <q-btn
+                v-if="auth.canManageCatalogue && selectedGroups.length"
+                dense size="sm" color="negative" icon="delete_sweep"
+                :label="`Delete (${selectedGroups.length})`"
+                @click="openBulkDelete('storage_groups', 'storage group(s)', selectedGroups)"
+              />
+            </div>
             <VisualizerSortBar :options="groupSortOpts" v-model:sort-by="groupPag.sortBy" v-model:descending="groupPag.descending" />
           </q-card-section>
-          <q-table :rows="storageGroups" :columns="groupColumns" row-key="id" v-model:pagination="groupPag" flat dense>
+          <q-table :rows="storageGroups" :columns="groupColumns" row-key="id" :selection="auth.canManageCatalogue ? 'multiple' : 'none'" v-model:selected="selectedGroups" v-model:pagination="groupPag" flat dense>
             <template v-slot:body-cell-actions="props">
               <q-td :props="props" class="q-gutter-xs" v-if="auth.canManageCatalogue">
                 <q-btn flat round dense size="sm" color="primary" icon="edit" @click="openGroupDialog(props.row)" />
@@ -108,11 +137,19 @@
         </q-card>
 
         <q-card class="dmse-card" flat>
-          <q-card-section class="row items-center justify-between">
-            <div class="text-subtitle1 text-weight-bold">Compatibility Rules ({{ rules.length }})</div>
+          <q-card-section class="row items-center justify-between q-gutter-sm">
+            <div class="row items-center q-gutter-sm">
+              <div class="text-subtitle1 text-weight-bold">Compatibility Rules ({{ rules.length }})</div>
+              <q-btn
+                v-if="auth.canManageCatalogue && selectedRules.length"
+                dense size="sm" color="negative" icon="delete_sweep"
+                :label="`Delete (${selectedRules.length})`"
+                @click="openBulkDelete('storage_rules', 'rule(s)', selectedRules)"
+              />
+            </div>
             <VisualizerSortBar :options="ruleSortOpts" v-model:sort-by="rulePag.sortBy" v-model:descending="rulePag.descending" />
           </q-card-section>
-          <q-table :rows="rules" :columns="ruleColumns" row-key="id" v-model:pagination="rulePag" flat dense>
+          <q-table :rows="rules" :columns="ruleColumns" row-key="id" :selection="auth.canManageCatalogue ? 'multiple' : 'none'" v-model:selected="selectedRules" v-model:pagination="rulePag" flat dense>
             <template v-slot:body-cell-rule_mode="props">
               <q-td :props="props">
                 <q-badge :color="props.row.rule_mode === 'block' ? 'negative' : (props.row.rule_mode === 'warn' ? 'warning' : 'positive')" :text-color="props.row.rule_mode === 'warn' ? 'black' : 'white'">
@@ -130,11 +167,19 @@
         </q-card>
 
         <q-card class="dmse-card" flat>
-          <q-card-section class="row items-center justify-between">
-            <div class="text-subtitle1 text-weight-bold">Suppliers ({{ suppliers.length }})</div>
+          <q-card-section class="row items-center justify-between q-gutter-sm">
+            <div class="row items-center q-gutter-sm">
+              <div class="text-subtitle1 text-weight-bold">Suppliers ({{ suppliers.length }})</div>
+              <q-btn
+                v-if="auth.canAdjustOrImport && selectedSuppliers.length"
+                dense size="sm" color="negative" icon="delete_sweep"
+                :label="`Delete (${selectedSuppliers.length})`"
+                @click="openBulkDelete('suppliers', 'supplier(s)', selectedSuppliers)"
+              />
+            </div>
             <VisualizerSortBar :options="supSortOpts" v-model:sort-by="supPag.sortBy" v-model:descending="supPag.descending" />
           </q-card-section>
-          <q-table :rows="suppliers" :columns="supplierColumns" row-key="id" v-model:pagination="supPag" flat dense>
+          <q-table :rows="suppliers" :columns="supplierColumns" row-key="id" :selection="auth.canAdjustOrImport ? 'multiple' : 'none'" v-model:selected="selectedSuppliers" v-model:pagination="supPag" flat dense>
             <template v-slot:body-cell-actions="props">
               <q-td :props="props" class="q-gutter-xs" v-if="auth.canAdjustOrImport">
                 <q-btn flat round dense size="sm" color="primary" icon="edit" @click="openSupplierDialog(props.row)" />
@@ -334,14 +379,22 @@
         </q-card-actions>
       </q-card>
     </q-dialog>
+    <BulkDeleteDialog
+      v-model="bulkDialog"
+      :entity="bulkEntity"
+      :entity-label="bulkLabel"
+      :items="bulkItems"
+      @deleted="onBulkDeleted"
+    />
   </q-page>
 </template>
 
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { useQuasar } from 'quasar'
-import api, { extractErrorMessage } from '../services/api'
+import api, { extractErrorMessage, fetchAllPages } from '../services/api'
 import { useAuthStore } from '../stores/auth'
+import BulkDeleteDialog from '../components/BulkDeleteDialog.vue'
 import VisualizerSortBar from '../components/VisualizerSortBar.vue'
 
 const auth = useAuthStore()
@@ -355,6 +408,35 @@ const cabinetTypes = ref([])
 const storageGroups = ref([])
 const rules = ref([])
 const suppliers = ref([])
+
+const selectedLabs = ref([])
+const selectedLocs = ref([])
+const selectedCabs = ref([])
+const selectedGroups = ref([])
+const selectedRules = ref([])
+const selectedSuppliers = ref([])
+
+const bulkDialog = ref(false)
+const bulkEntity = ref('labs')
+const bulkLabel = ref('record(s)')
+const bulkItems = ref([])
+
+function openBulkDelete(entity, label, items) {
+  bulkEntity.value = entity
+  bulkLabel.value = label
+  bulkItems.value = items
+  bulkDialog.value = true
+}
+
+function onBulkDeleted() {
+  selectedLabs.value = []
+  selectedLocs.value = []
+  selectedCabs.value = []
+  selectedGroups.value = []
+  selectedRules.value = []
+  selectedSuppliers.value = []
+  loadAll()
+}
 
 const labPag = ref({ sortBy: 'code', descending: false, rowsPerPage: 20 })
 const locPag = ref({ sortBy: 'lab_code', descending: false, rowsPerPage: 20 })
@@ -443,20 +525,20 @@ const supplierDialog = ref(false)
 const supplierForm = ref({ id: null, code: '', name: '', contact_name: '', email: '', phone: '', catalog_url: '', is_active: true })
 
 async function loadAll() {
-  const [lRes, locRes, cRes, gRes, rRes, sRes] = await Promise.all([
-    api.get('/labs/', { params: { page_size: 200 } }),
-    api.get('/locations/', { params: { page_size: 500 } }),
-    api.get('/cabinet-types/', { params: { page_size: 200 } }),
-    api.get('/storage-groups/', { params: { page_size: 200 } }),
-    api.get('/storage-rules/', { params: { page_size: 200 } }),
-    api.get('/suppliers/', { params: { page_size: 200 } })
+  const [lData, locData, cData, gData, rData, sData] = await Promise.all([
+    fetchAllPages('/labs/'),
+    fetchAllPages('/locations/'),
+    fetchAllPages('/cabinet-types/'),
+    fetchAllPages('/storage-groups/'),
+    fetchAllPages('/storage-rules/'),
+    fetchAllPages('/suppliers/')
   ])
-  labs.value = lRes.data.results || lRes.data
-  locations.value = locRes.data.results || locRes.data
-  cabinetTypes.value = cRes.data.results || cRes.data
-  storageGroups.value = gRes.data.results || gRes.data
-  rules.value = rRes.data.results || rRes.data
-  suppliers.value = sRes.data.results || sRes.data
+  labs.value = lData
+  locations.value = locData
+  cabinetTypes.value = cData
+  storageGroups.value = gData
+  rules.value = rData
+  suppliers.value = sData
 }
 
 function openLabDialog(row = null) {

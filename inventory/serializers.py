@@ -299,14 +299,18 @@ class ContainerUpdateSerializer(serializers.ModelSerializer):
 
 
 class ContainerPreprintBatchSerializer(serializers.Serializer):
-    count = serializers.IntegerField(min_value=1, max_value=200)
+    count = serializers.IntegerField(min_value=1, max_value=1000)
     lab = serializers.PrimaryKeyRelatedField(
         queryset=Container._meta.get_field('lab').related_model.objects.all(),
         required=False,
         allow_null=True,
     )
     prefix = serializers.ChoiceField(choices=['DMSE-CH', 'DMSE-LB'], default='DMSE-CH', required=False)
-    preset = serializers.ChoiceField(choices=['avery_l7160', 'a4_2x5', 'a4_4x10'], default='avery_l7160', required=False)
+    preset = serializers.ChoiceField(
+        choices=['avery_l7160', 'a4_2x5', 'a4_4x10', 'a4_6x13', 'a4_6x16'],
+        default='avery_l7160',
+        required=False,
+    )
     start_offset = serializers.IntegerField(min_value=0, default=0, required=False)
     notes = serializers.CharField(max_length=255, required=False, allow_blank=True, default='')
 

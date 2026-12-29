@@ -12,6 +12,7 @@
     <q-tabs v-model="modeTab" dense align="left" active-color="accent" indicator-color="accent" class="q-mb-md" no-caps>
       <q-tab name="single" icon="description" label="Single Module" />
       <q-tab name="combined" icon="folder_zip" label="Combined Workbook" />
+      <q-tab v-if="auth.isSysAdmin" name="reset" icon="delete_forever" label="Database Reset (Danger Zone)" class="text-negative" />
     </q-tabs>
 
     <q-tab-panels v-model="modeTab" animated class="bg-transparent">
@@ -324,6 +325,96 @@
           </div>
         </div>
       </q-tab-panel>
+
+      <!-- TAB 3: SYSADMIN DATABASE RESET (DANGER ZONE) -->
+      <q-tab-panel v-if="auth.isSysAdmin" name="reset" class="q-pa-none">
+        <q-card class="dmse-card q-pa-md" style="max-width: 720px; border-left: 4px solid #c10015">
+          <div class="row items-center justify-between q-gutter-sm q-mb-sm">
+            <div>
+              <div class="text-h6 text-weight-bold text-negative">Database Purge / Factory Reset</div>
+              <div class="text-caption" style="color: var(--muted)">
+                Irreversibly clears records from PostgreSQL. Always download a full backup first.
+              </div>
+            </div>
+            <q-btn
+              outline
+              color="primary"
+              icon="backup"
+              label="Download Full Backup (.xlsx) First"
+              :loading="loadingExport"
+              @click="downloadExport('all', 'xlsx', false)"
+            />
+          </div>
+
+          <q-separator class="q-my-md" />
+
+          <div class="q-gutter-sm q-mb-md">
+            <q-option-group
+              v-model="resetScope"
+              color="negative"
+              :options="[
+                {
+                  label: 'Purge Inventory & Logs (Keep Users, Roles, Labs, Locations & Storage Rules)',
+                  value: 'inventory_and_logs'
+                },
+                {
+                  label: 'Full Factory Reset (Wipe Everything — Keep ONLY My Current SysAdmin Account)',
+                  value: 'full_factory_reset'
+                }
+              ]"
+            />
+
+            <q-banner rounded class="bg-red-1 text-negative">
+              <template v-slot:avatar><q-icon name="warning" /></template>
+              <template v-if="resetScope === 'inventory_and_logs'">
+                This permanently deletes <strong>all containers, pre-printed QRs, catalogue items, suppliers, equipment assets/checkouts, usage logs, off-shelf checkouts, stock-takes, ledger entries, and notifications</strong>. Users, labs, and storage locations will be preserved.
+              </template>
+              <template v-else>
+                This permanently deletes <strong>ALL inventory, catalogue, equipment, labs, locations, cabinet types, storage rules, audit logs, and every user account except <code>{{ auth.user?.username }}</code></strong>.
+              </template>
+            </q-banner>
+          </div>
+
+          <div class="dmse-schema-section dmse-schema-section-required q-gutter-y-sm">
+            <div class="dmse-schema-title dmse-schema-title-required">Confirmation Safeguards *</div>
+            <q-input
+              v-model="resetConfirmPhrase"
+              outlined
+              dense
+              label='Type "PURGE DATABASE" exactly to confirm *'
+              placeholder="PURGE DATABASE"
+            />
+            <q-input
+              v-model="resetPassword"
+              type="password"
+              outlined
+              dense
+              label="Enter your current SysAdmin password *"
+            />
+          </div>
+
+          <q-btn
+            class="q-mt-md"
+            color="negative"
+            icon="delete_forever"
+            :label="resetScope === 'full_factory_reset' ? 'Execute Full Factory Reset' : 'Purge Inventory & Logs'"
+            :disable="resetConfirmPhrase.trim() !== 'PURGE DATABASE' || !resetPassword"
+            :loading="resettingDb"
+            @click="executeDatabaseReset"
+          />
+
+          <q-card v-if="resetResult" flat bordered class="q-mt-md q-pa-sm bg-grey-1 text-dark">
+            <div class="text-subtitle2 text-weight-bold text-positive q-mb-xs">
+              Reset complete — Preserved: {{ resetResult.preserved }}
+            </div>
+            <div class="row q-gutter-xs">
+              <q-chip v-for="(cnt, key) in resetResult.cleared_counts" :key="key" dense size="sm" color="white" text-color="dark">
+                {{ key }}: {{ cnt }} cleared
+              </q-chip>
+            </div>
+          </q-card>
+        </q-card>
+      </q-tab-panel>
     </q-tab-panels>
 
     <!-- Created User Credentials Banner -->
@@ -445,6 +536,33 @@ const exportLab = ref(null)
 const exportStatus = ref(null)
 const quantityMode = ref('current')
 const loadingExport = ref(false)
+
+const resetScope = ref('inventory_and_logs')
+const resetConfirmPhrase = ref('')
+const resetPassword = ref('')
+const resettingDb = ref(false)
+const resetResult = ref(null)
+
+async function executeDatabaseReset() {
+  resettingDb.value = true
+  resetResult.value = null
+  try {
+    const { data } = await api.post('/system/database-reset/', {
+      scope: resetScope.value,
+      confirm_phrase: resetConfirmPhrase.value.trim(),
+      password: resetPassword.value
+    })
+    resetResult.value = data
+    resetConfirmPhrase.value = ''
+    resetPassword.value = ''
+    $q.notify({ type: 'positive', message: `Database reset complete (${data.scope}).` })
+    auth.fetchQueueCounts()
+  } catch (err) {
+    $q.notify({ type: 'negative', message: extractErrorMessage(err, 'Database reset failed') })
+  } finally {
+    resettingDb.value = false
+  }
+}
 
 const existingModeOptions = [
   { label: 'Merge by ID / Code (update non-blank cells only; keep QR & codes)', value: 'merge' },
