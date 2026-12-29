@@ -35,6 +35,8 @@ from .models import (
 )
 from .serializers import (
     ChemicalProfileSerializer,
+    ContainerAssignSerializer,
+    ContainerPreprintBatchSerializer,
     ContainerReceiveSerializer,
     ContainerSerializer,
     ContainerUpdateSerializer,
@@ -47,6 +49,7 @@ from .serializers import (
 from .services import (
     adjust_container_stock,
     dispose_container,
+    preprint_unassigned_containers,
     transfer_container,
 )
 
@@ -188,7 +191,7 @@ class ContainerViewSet(viewsets.ModelViewSet):
         'supplier',
     ).all()
     filterset_fields = ['lab', 'location', 'item', 'status', 'item__item_type', 'item__chemical_profile__is_controlled']
-    search_fields = ['container_code', 'lot_number', 'item__name', 'item__chemical_profile__cas_number']
+    search_fields = ['container_code', 'lot_number', 'manufacturer_sku', 'item__name', 'item__chemical_profile__cas_number']
 
     def get_serializer_class(self):
         if self.action == 'create':
@@ -200,19 +203,22 @@ class ContainerViewSet(viewsets.ModelViewSet):
     def get_permissions(self):
         if self.request.method in permissions.SAFE_METHODS:
             return [permissions.IsAuthenticated(), PasswordChangeNotRequired(), RejectGuestUnlessAllowedRead()]
-        if self.action == 'labels_pdf':
+        if self.action in ('labels_pdf', 'preprint_batch'):
             return [permissions.IsAuthenticated(), PasswordChangeNotRequired(), RejectGuestUnlessAllowedRead(), CanPrintQRLabels()]
         if self.action in ('adjust', 'dispose', 'quarantine'):
             return [permissions.IsAuthenticated(), PasswordChangeNotRequired(), RejectGuestUnlessAllowedRead(), CanImportInventory()]
-        if self.action in ('create', 'transfer', 'update', 'partial_update'):
+        if self.action in ('create', 'transfer', 'assign', 'update', 'partial_update'):
             return [permissions.IsAuthenticated(), PasswordChangeNotRequired(), RejectGuestUnlessAllowedRead(), CanReceiveOrMoveContainer()]
         return [permissions.IsAuthenticated(), PasswordChangeNotRequired(), RejectGuestUnlessAllowedRead(), IsSysAdminOrChemist()]
 
     def update(self, request, *args, **kwargs):
         partial = kwargs.pop('partial', False)
         instance = self.get_object()
-        if not request.user.can_review_lab(instance.lab_id):
-            raise PermissionDenied('You do not have permission to edit containers in this lab.')
+        if instance.lab_id is not None:
+            if not request.user.can_review_lab(instance.lab_id):
+                raise PermissionDenied('You do not have permission to edit containers in this lab.')
+        elif not (request.user.is_chemist or request.user.effective_sys_admin or request.user.is_any_technical_officer()):
+            raise PermissionDenied('Only lab staff, Chemist, or Sys Admin can edit unassigned containers.')
         serializer = self.get_serializer(instance, data=request.data, partial=partial)
         serializer.is_valid(raise_exception=True)
         updated = serializer.save()
@@ -221,6 +227,65 @@ class ContainerViewSet(viewsets.ModelViewSet):
         if warning:
             payload['storage_warning'] = warning
         return Response(payload)
+
+    @action(detail=True, methods=['post'], url_path='assign')
+    def assign(self, request, pk=None):
+        container = self.get_object()
+        serializer = ContainerAssignSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        target_lab = serializer.validated_data['lab']
+        if not (request.user.is_chemist or request.user.effective_sys_admin or request.user.can_review_lab(target_lab.id)):
+            raise PermissionDenied('You do not have permission to assign containers into this lab.')
+        updated = serializer.assign(container, request.user)
+        payload = ContainerSerializer(updated, context={'request': request}).data
+        warning = getattr(serializer, '_storage_warning', None)
+        if warning:
+            payload['storage_warning'] = warning
+        return Response(payload)
+
+    @action(detail=False, methods=['post'], url_path='preprint-batch')
+    def preprint_batch(self, request):
+        serializer = ContainerPreprintBatchSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        d = serializer.validated_data
+        lab = d.get('lab')
+        if lab is not None and not (
+            request.user.is_chemist
+            or request.user.effective_sys_admin
+            or request.user.can_adjust_lab(lab.id)
+        ):
+            raise PermissionDenied('You can only pre-print QR stickers for labs you manage.')
+        try:
+            containers = preprint_unassigned_containers(
+                actor=request.user,
+                count=d['count'],
+                lab=lab,
+                prefix=d.get('prefix', 'DMSE-CH'),
+                notes=d.get('notes', ''),
+            )
+        except DjangoValidationError as exc:
+            raise ValidationError(exc.messages if hasattr(exc, 'messages') else str(exc))
+
+        output = (request.query_params.get('output') or request.data.get('output') or 'pdf').lower()
+        if output == 'json':
+            return Response(
+                {
+                    'count': len(containers),
+                    'containers': ContainerSerializer(containers, many=True, context={'request': request}).data,
+                },
+                status=status.HTTP_201_CREATED,
+            )
+
+        pdf_bytes = render_container_labels_pdf(
+            containers,
+            preset=d.get('preset', 'avery_l7160'),
+            start_offset=d.get('start_offset', 0),
+            request=request,
+        )
+        resp = HttpResponse(pdf_bytes, content_type='application/pdf')
+        resp['Content-Disposition'] = 'attachment; filename="dmse_blank_qr_labels.pdf"'
+        resp['X-Created-Codes'] = ','.join(c.container_code for c in containers)
+        return resp
 
     def perform_destroy(self, instance):
         _safe_destroy(instance, f'container "{instance.container_code}"')
@@ -259,6 +324,8 @@ class ContainerViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=['post'], url_path='transfer')
     def transfer(self, request, pk=None):
         container = self.get_object()
+        if container.status == Container.STATUS_UNASSIGNED or container.lab_id is None:
+            raise ValidationError('Assign a chemical and lab to this pre-printed container before transferring.')
         if not request.user.can_review_lab(container.lab_id):
             raise PermissionDenied('You do not have permission to move containers in this lab.')
         location_id = request.data.get('location')
@@ -282,6 +349,8 @@ class ContainerViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=['post'], url_path='adjust')
     def adjust(self, request, pk=None):
         container = self.get_object()
+        if container.status == Container.STATUS_UNASSIGNED or container.lab_id is None:
+            raise ValidationError('Assign a chemical to this pre-printed container before adjusting stock.')
         if not request.user.can_adjust_lab(container.lab_id):
             raise PermissionDenied('Only this lab\'s Technical Officer or the Chemist can adjust stock.')
         new_qty = request.data.get('new_quantity')
@@ -301,7 +370,7 @@ class ContainerViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=['post'], url_path='dispose')
     def dispose(self, request, pk=None):
         container = self.get_object()
-        if not request.user.can_adjust_lab(container.lab_id):
+        if container.lab_id is not None and not request.user.can_adjust_lab(container.lab_id):
             raise PermissionDenied('Only this lab\'s Technical Officer or the Chemist can dispose containers.')
         try:
             updated = dispose_container(
@@ -316,6 +385,8 @@ class ContainerViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=['post'], url_path='quarantine')
     def quarantine(self, request, pk=None):
         container = self.get_object()
+        if container.status == Container.STATUS_UNASSIGNED or container.lab_id is None:
+            raise ValidationError('Assign a chemical to this pre-printed container before changing quarantine status.')
         if not request.user.can_adjust_lab(container.lab_id):
             raise PermissionDenied('Only this lab\'s Technical Officer or the Chemist can quarantine containers.')
         release = bool(request.data.get('release', False))
@@ -344,8 +415,8 @@ class ContainerViewSet(viewsets.ModelViewSet):
             return Response({'detail': 'No matching containers found.'}, status=status.HTTP_404_NOT_FOUND)
         if not (request.user.is_chemist or request.user.effective_sys_admin):
             allowed_labs = set(request.user.managed_lab_ids([LabRole.ROLE_TECHNICAL_OFFICER]))
-            if any(c.lab_id not in allowed_labs for c in containers):
-                raise PermissionDenied('Technical Officers can only print QR labels for bottles in their assigned labs.')
+            if any(c.lab_id is not None and c.lab_id not in allowed_labs for c in containers):
+                raise PermissionDenied('Technical Officers can only print QR labels for bottles in their assigned labs (or unassigned stickers).')
         preset = request.data.get('preset', 'avery_l7160')
         start_offset = int(request.data.get('start_offset', 0) or 0)
         pdf_bytes = render_container_labels_pdf(containers, preset=preset, start_offset=start_offset, request=request)

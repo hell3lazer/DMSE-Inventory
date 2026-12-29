@@ -13,7 +13,7 @@ from .models import (
     StorageGroup,
     Supplier,
 )
-from .services import check_storage_compatibility, receive_container
+from .services import assign_unassigned_container, check_storage_compatibility, receive_container
 
 
 class StorageGroupSerializer(serializers.ModelSerializer):
@@ -137,17 +137,18 @@ class ItemSerializer(serializers.ModelSerializer):
 
 
 class ContainerSerializer(serializers.ModelSerializer):
-    item_name = serializers.CharField(source='item.name', read_only=True)
-    item_type = serializers.CharField(source='item.item_type', read_only=True)
-    item_sku = serializers.CharField(source='item.sku', read_only=True)
-    lab_code = serializers.CharField(source='lab.code', read_only=True)
-    lab_name = serializers.CharField(source='lab.name', read_only=True)
-    location_name = serializers.CharField(source='location.name', read_only=True)
-    location_code = serializers.CharField(source='location.code', read_only=True)
-    supplier_name = serializers.CharField(source='supplier.name', read_only=True)
-    chemical_profile = ChemicalProfileSerializer(source='item.chemical_profile', read_only=True)
+    item_name = serializers.SerializerMethodField()
+    item_type = serializers.SerializerMethodField()
+    item_sku = serializers.SerializerMethodField()
+    lab_code = serializers.SerializerMethodField()
+    lab_name = serializers.SerializerMethodField()
+    location_name = serializers.SerializerMethodField()
+    location_code = serializers.SerializerMethodField()
+    supplier_name = serializers.SerializerMethodField()
+    chemical_profile = serializers.SerializerMethodField()
     qr_url = serializers.SerializerMethodField()
     is_expired = serializers.BooleanField(read_only=True)
+    is_unassigned = serializers.SerializerMethodField()
     active_checkout = serializers.SerializerMethodField()
 
     class Meta:
@@ -158,6 +159,7 @@ class ContainerSerializer(serializers.ModelSerializer):
             'qr_token',
             'qr_url',
             'custom_qr_url',
+            'is_unassigned',
             'item',
             'item_name',
             'item_type',
@@ -172,7 +174,7 @@ class ContainerSerializer(serializers.ModelSerializer):
             'supplier',
             'supplier_name',
             'lot_number',
-            'catalog_number',
+            'manufacturer_sku',
             'initial_quantity',
             'current_quantity',
             'unit',
@@ -194,6 +196,41 @@ class ContainerSerializer(serializers.ModelSerializer):
             'created_at',
             'updated_at',
         ]
+
+    def get_item_name(self, obj):
+        return obj.item.name if obj.item_id else ''
+
+    def get_item_type(self, obj):
+        return obj.item.item_type if obj.item_id else ''
+
+    def get_item_sku(self, obj):
+        return obj.item.sku if obj.item_id else ''
+
+    def get_lab_code(self, obj):
+        return obj.lab.code if obj.lab_id else ''
+
+    def get_lab_name(self, obj):
+        return obj.lab.name if obj.lab_id else ''
+
+    def get_location_name(self, obj):
+        return obj.location.name if obj.location_id else ''
+
+    def get_location_code(self, obj):
+        return obj.location.code if obj.location_id else ''
+
+    def get_supplier_name(self, obj):
+        return obj.supplier.name if obj.supplier_id else ''
+
+    def get_chemical_profile(self, obj):
+        if not obj.item_id:
+            return None
+        profile = getattr(obj.item, 'chemical_profile', None)
+        if not profile:
+            return None
+        return ChemicalProfileSerializer(profile, context=self.context).data
+
+    def get_is_unassigned(self, obj):
+        return obj.status == Container.STATUS_UNASSIGNED or not obj.item_id
 
     def get_qr_url(self, obj):
         return build_qr_url(obj, request=self.context.get('request'))
@@ -236,7 +273,7 @@ class ContainerUpdateSerializer(serializers.ModelSerializer):
             'location',
             'supplier',
             'lot_number',
-            'catalog_number',
+            'manufacturer_sku',
             'received_date',
             'opened_date',
             'expiry_date',
@@ -248,15 +285,65 @@ class ContainerUpdateSerializer(serializers.ModelSerializer):
     def validate(self, attrs):
         instance: Container = self.instance
         new_loc = attrs.get('location', instance.location)
-        if new_loc and new_loc.lab_id != instance.lab_id:
+        if new_loc and not instance.lab_id:
+            raise serializers.ValidationError({'location': 'Assign a lab and chemical to this container before choosing a storage location.'})
+        if new_loc and instance.lab_id and new_loc.lab_id != instance.lab_id:
             raise serializers.ValidationError({'location': 'Location must belong to the container\'s lab. Use Transfer to move between labs.'})
-        if new_loc:
+        if new_loc and instance.item_id:
             try:
                 compat = check_storage_compatibility(instance.item, new_loc)
                 self._storage_warning = compat.get('warning')
             except DjangoValidationError as exc:
                 raise serializers.ValidationError({'location': exc.messages if hasattr(exc, 'messages') else str(exc)})
         return attrs
+
+
+class ContainerPreprintBatchSerializer(serializers.Serializer):
+    count = serializers.IntegerField(min_value=1, max_value=200)
+    lab = serializers.PrimaryKeyRelatedField(
+        queryset=Container._meta.get_field('lab').related_model.objects.all(),
+        required=False,
+        allow_null=True,
+    )
+    prefix = serializers.ChoiceField(choices=['DMSE-CH', 'DMSE-LB'], default='DMSE-CH', required=False)
+    preset = serializers.ChoiceField(choices=['avery_l7160', 'a4_2x5', 'a4_4x10'], default='avery_l7160', required=False)
+    start_offset = serializers.IntegerField(min_value=0, default=0, required=False)
+    notes = serializers.CharField(max_length=255, required=False, allow_blank=True, default='')
+
+
+class ContainerAssignSerializer(serializers.Serializer):
+    item = serializers.PrimaryKeyRelatedField(queryset=Item.objects.all())
+    lab = serializers.PrimaryKeyRelatedField(queryset=Container._meta.get_field('lab').related_model.objects.all())
+    location = serializers.PrimaryKeyRelatedField(
+        queryset=Container._meta.get_field('location').related_model.objects.all(),
+        required=False,
+        allow_null=True,
+    )
+    supplier = serializers.PrimaryKeyRelatedField(
+        queryset=Supplier.objects.all(),
+        required=False,
+        allow_null=True,
+    )
+    lot_number = serializers.CharField(max_length=100, required=False, allow_blank=True, default='')
+    manufacturer_sku = serializers.CharField(max_length=100, required=False, allow_blank=True, default='')
+    initial_quantity = serializers.DecimalField(max_digits=14, decimal_places=4, min_value=Decimal('0.0001'))
+    unit = serializers.CharField(max_length=16)
+    received_date = serializers.DateField(required=False, allow_null=True)
+    expiry_date = serializers.DateField(required=False, allow_null=True)
+    notes = serializers.CharField(required=False, allow_blank=True, default='')
+
+    def assign(self, container: Container, actor):
+        data = self.validated_data
+        try:
+            updated, warning = assign_unassigned_container(
+                container_id=container.id,
+                actor=actor,
+                **data,
+            )
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError(exc.messages if hasattr(exc, 'messages') else str(exc))
+        self._storage_warning = warning
+        return updated
 
 
 class ContainerReceiveSerializer(serializers.Serializer):
@@ -275,7 +362,7 @@ class ContainerReceiveSerializer(serializers.Serializer):
     container_code = serializers.CharField(max_length=40, required=False, allow_blank=True, default='')
     custom_qr_url = serializers.CharField(max_length=500, required=False, allow_blank=True, default='')
     lot_number = serializers.CharField(max_length=100, required=False, allow_blank=True, default='')
-    catalog_number = serializers.CharField(max_length=100, required=False, allow_blank=True, default='')
+    manufacturer_sku = serializers.CharField(max_length=100, required=False, allow_blank=True, default='')
     initial_quantity = serializers.DecimalField(max_digits=14, decimal_places=4, min_value=Decimal('0.0001'))
     unit = serializers.CharField(max_length=16)
     received_date = serializers.DateField(required=False)
@@ -301,9 +388,15 @@ class ContainerReceiveSerializer(serializers.Serializer):
 
 class LedgerEntrySerializer(serializers.ModelSerializer):
     container_code = serializers.CharField(source='container.container_code', read_only=True)
-    item_name = serializers.CharField(source='container.item.name', read_only=True)
-    lab_code = serializers.CharField(source='container.lab.code', read_only=True)
+    item_name = serializers.SerializerMethodField()
+    lab_code = serializers.SerializerMethodField()
     actor_username = serializers.CharField(source='actor.username', read_only=True)
+
+    def get_item_name(self, obj):
+        return obj.container.item.name if obj.container.item_id else 'Unassigned'
+
+    def get_lab_code(self, obj):
+        return obj.container.lab.code if obj.container.lab_id else ''
 
     class Meta:
         model = LedgerEntry

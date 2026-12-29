@@ -57,9 +57,28 @@
                   </div>
                 </div>
 
-                <div class="text-caption q-mb-sm" style="color: var(--muted)">
-                  Columns: <code>{{ (selectedEntity.headers || []).join(', ') }}</code><br />
-                  Blank <code>sku</code> / <code>container_code</code> auto-generate automatically and are preserved across updates.
+                <div class="q-mb-md q-gutter-y-xs">
+                  <div v-if="selectedEntity.required_headers?.length" class="row items-center q-gutter-xs">
+                    <span class="text-caption text-weight-bold text-negative" style="min-width: 112px">Required *:</span>
+                    <q-badge v-for="h in selectedEntity.required_headers" :key="`req-${h}`" color="red-1" text-color="negative" class="q-px-xs">
+                      {{ h }}
+                    </q-badge>
+                  </div>
+                  <div v-if="selectedEntity.auto_headers?.length" class="row items-center q-gutter-xs">
+                    <span class="text-caption text-weight-bold text-primary" style="min-width: 112px">Auto-Generated:</span>
+                    <q-badge v-for="h in selectedEntity.auto_headers" :key="`auto-${h}`" color="indigo-1" text-color="primary" class="q-px-xs">
+                      {{ h }}
+                    </q-badge>
+                  </div>
+                  <div v-if="selectedEntity.optional_headers?.length" class="row items-center q-gutter-xs">
+                    <span class="text-caption text-weight-bold" style="min-width: 112px; color: var(--muted)">Optional:</span>
+                    <q-badge v-for="h in selectedEntity.optional_headers" :key="`opt-${h}`" color="grey-2" text-color="grey-8" class="q-px-xs">
+                      {{ h }}
+                    </q-badge>
+                  </div>
+                  <div class="text-caption q-pt-xs" style="color: var(--muted)">
+                    Blank <code>sku</code> / <code>container_code</code> auto-generate sequentially. Copied <code>qr_url</code> values on blank-code rows are safely ignored so new bottles never share the same code.
+                  </div>
                 </div>
 
                 <div class="q-gutter-md">
@@ -363,6 +382,12 @@
                 Row {{ e.row }}: {{ e.error }}
               </q-banner>
             </div>
+            <div v-if="sh.warnings?.length" class="q-mb-sm">
+              <div class="text-caption text-weight-bold text-amber-10 q-mb-xs">Warnings in {{ sh.sheet }}</div>
+              <q-banner v-for="(w, idx) in sh.warnings" :key="`w-${idx}`" class="bg-amber-1 text-dark q-mb-xs rounded-borders" dense>
+                Row {{ w.row }}: {{ w.warning }}
+              </q-banner>
+            </div>
           </template>
         </template>
 
@@ -370,6 +395,11 @@
           <div v-if="result.errors?.length" class="q-mb-sm">
             <q-banner v-for="(e, idx) in result.errors" :key="idx" class="bg-red-1 text-negative q-mb-xs rounded-borders" dense>
               Row {{ e.row }}: {{ e.error }}
+            </q-banner>
+          </div>
+          <div v-if="result.warnings?.length" class="q-mb-sm">
+            <q-banner v-for="(w, idx) in result.warnings" :key="`sw-${idx}`" class="bg-amber-1 text-dark q-mb-xs rounded-borders" dense>
+              Row {{ w.row }}: {{ w.warning }}
             </q-banner>
           </div>
           <q-table

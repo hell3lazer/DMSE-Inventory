@@ -150,23 +150,31 @@
     <q-dialog v-model="labDialog">
       <q-card class="dmse-card" style="width: 100%; max-width: 460px">
         <q-card-section class="text-h6 text-weight-bold">{{ labForm.id ? 'Edit Lab' : 'Create Lab' }}</q-card-section>
-        <q-card-section class="q-gutter-sm">
-          <div class="row q-col-gutter-sm">
-            <q-input v-model="labForm.code" outlined dense label="Lab Code *" class="col-5" />
-            <q-input v-model="labForm.name" outlined dense label="Lab Name *" class="col-7" />
+        <q-card-section>
+          <div class="dmse-schema-section dmse-schema-section-required">
+            <div class="dmse-schema-title dmse-schema-title-required">Required Parameters *</div>
+            <div class="row q-col-gutter-sm">
+              <q-input v-model="labForm.code" outlined dense label="Lab Code *" class="col-5" />
+              <q-input v-model="labForm.name" outlined dense label="Lab Name *" class="col-7" />
+            </div>
           </div>
-          <div class="row q-col-gutter-sm">
-            <q-input v-model="labForm.building" outlined dense label="Building" class="col-4" />
-            <q-input v-model="labForm.floor" outlined dense label="Floor" class="col-4" />
-            <q-input v-model="labForm.room" outlined dense label="Room" class="col-4" />
+          <div class="dmse-schema-section dmse-schema-section-optional">
+            <div class="dmse-schema-title dmse-schema-title-optional">Optional Details</div>
+            <div class="q-gutter-y-sm">
+              <div class="row q-col-gutter-sm">
+                <q-input v-model="labForm.building" outlined dense label="Building" class="col-4" />
+                <q-input v-model="labForm.floor" outlined dense label="Floor" class="col-4" />
+                <q-input v-model="labForm.room" outlined dense label="Room" class="col-4" />
+              </div>
+              <q-input v-model="labForm.incharge_name" outlined dense label="In-Charge Name" />
+              <div class="row q-col-gutter-sm">
+                <q-input v-model="labForm.incharge_email" type="email" outlined dense label="In-Charge Email" class="col-7" />
+                <q-input v-model="labForm.incharge_phone" outlined dense label="Phone" class="col-5" />
+              </div>
+              <q-input v-model="labForm.description" type="textarea" rows="2" outlined dense label="Description" />
+              <q-toggle v-model="labForm.is_active" label="Active" color="positive" />
+            </div>
           </div>
-          <q-input v-model="labForm.incharge_name" outlined dense label="In-Charge Name" />
-          <div class="row q-col-gutter-sm">
-            <q-input v-model="labForm.incharge_email" type="email" outlined dense label="In-Charge Email" class="col-7" />
-            <q-input v-model="labForm.incharge_phone" outlined dense label="Phone" class="col-5" />
-          </div>
-          <q-input v-model="labForm.description" type="textarea" rows="2" outlined dense label="Description" />
-          <q-toggle v-model="labForm.is_active" label="Active" color="positive" />
         </q-card-section>
         <q-card-actions align="right">
           <q-btn flat label="Cancel" v-close-popup />
@@ -179,27 +187,37 @@
     <q-dialog v-model="locDialog">
       <q-card class="dmse-card" style="width: 100%; max-width: 480px">
         <q-card-section class="text-h6 text-weight-bold">{{ locForm.id ? 'Edit Location / Unit' : 'Create Storage Location / Unit' }}</q-card-section>
-        <q-card-section class="q-gutter-sm">
-          <q-select v-model="locForm.lab" :options="labs" option-value="id" :option-label="(l) => `${l.code} - ${l.name}`" emit-value map-options outlined dense label="Lab *" />
-          <div class="row q-col-gutter-sm items-center">
-            <div class="col">
-              <q-select v-model="locForm.cabinet_type" :options="cabinetTypes" option-value="id" option-label="name" emit-value map-options outlined dense label="Cabinet Type *" />
+        <q-card-section>
+          <div class="dmse-schema-section dmse-schema-section-required">
+            <div class="dmse-schema-title dmse-schema-title-required">Required Parameters *</div>
+            <div class="q-gutter-y-sm">
+              <q-select v-model="locForm.lab" :options="labs" option-value="id" :option-label="(l) => `${l.code} - ${l.name}`" emit-value map-options outlined dense label="Lab *" />
+              <div class="row q-col-gutter-sm items-center">
+                <div class="col">
+                  <q-select v-model="locForm.cabinet_type" :options="cabinetTypes" option-value="id" option-label="name" emit-value map-options outlined dense label="Cabinet Type *" />
+                </div>
+                <div class="col-auto" v-if="auth.canManageCatalogue">
+                  <q-btn outline dense color="primary" icon="add" label="New Type" @click="openCabDialog()" />
+                </div>
+              </div>
+              <div class="row q-col-gutter-sm">
+                <q-input v-model="locForm.code" outlined dense label="Location Code *" class="col-5" />
+                <q-input v-model="locForm.name" outlined dense label="Location Name *" class="col-7" />
+              </div>
             </div>
-            <div class="col-auto" v-if="auth.canManageCatalogue">
-              <q-btn outline dense color="primary" icon="add" label="New Type" @click="openCabDialog()" />
+          </div>
+          <div class="dmse-schema-section dmse-schema-section-optional">
+            <div class="dmse-schema-title dmse-schema-title-optional">Optional Details</div>
+            <div class="q-gutter-y-sm">
+              <div class="row q-col-gutter-sm">
+                <q-input v-model="locForm.room" outlined dense label="Room" class="col-4" />
+                <q-input v-model="locForm.cabinet" outlined dense label="Cabinet / Unit" class="col-4" />
+                <q-input v-model="locForm.shelf" outlined dense label="Shelf" class="col-4" />
+              </div>
+              <q-input v-model="locForm.notes" outlined dense label="Notes" />
+              <q-toggle v-model="locForm.is_active" label="Active" color="positive" />
             </div>
           </div>
-          <div class="row q-col-gutter-sm">
-            <q-input v-model="locForm.code" outlined dense label="Location Code *" class="col-5" />
-            <q-input v-model="locForm.name" outlined dense label="Location Name *" class="col-7" />
-          </div>
-          <div class="row q-col-gutter-sm">
-            <q-input v-model="locForm.room" outlined dense label="Room" class="col-4" />
-            <q-input v-model="locForm.cabinet" outlined dense label="Cabinet / Unit" class="col-4" />
-            <q-input v-model="locForm.shelf" outlined dense label="Shelf" class="col-4" />
-          </div>
-          <q-input v-model="locForm.notes" outlined dense label="Notes" />
-          <q-toggle v-model="locForm.is_active" label="Active" color="positive" />
         </q-card-section>
         <q-card-actions align="right">
           <q-btn flat label="Cancel" v-close-popup />
@@ -212,11 +230,21 @@
     <q-dialog v-model="cabDialog">
       <q-card class="dmse-card" style="width: 100%; max-width: 400px">
         <q-card-section class="text-h6 text-weight-bold">{{ cabForm.id ? 'Edit Cabinet Type' : 'Add Cabinet Type' }}</q-card-section>
-        <q-card-section class="q-gutter-sm">
-          <q-input v-model="cabForm.code" outlined dense label="Code (e.g. FLAM, ACID, FRIDGE) *" />
-          <q-input v-model="cabForm.name" outlined dense label="Name *" />
-          <q-input v-model="cabForm.description" type="textarea" rows="2" outlined dense label="Description" />
-          <q-toggle v-model="cabForm.is_active" label="Active" color="positive" />
+        <q-card-section>
+          <div class="dmse-schema-section dmse-schema-section-required">
+            <div class="dmse-schema-title dmse-schema-title-required">Required Parameters *</div>
+            <div class="q-gutter-y-sm">
+              <q-input v-model="cabForm.code" outlined dense label="Code (e.g. FLAM, ACID, FRIDGE) *" />
+              <q-input v-model="cabForm.name" outlined dense label="Name *" />
+            </div>
+          </div>
+          <div class="dmse-schema-section dmse-schema-section-optional">
+            <div class="dmse-schema-title dmse-schema-title-optional">Optional Details</div>
+            <div class="q-gutter-y-sm">
+              <q-input v-model="cabForm.description" type="textarea" rows="2" outlined dense label="Description" />
+              <q-toggle v-model="cabForm.is_active" label="Active" color="positive" />
+            </div>
+          </div>
         </q-card-section>
         <q-card-actions align="right">
           <q-btn flat label="Cancel" v-close-popup />
@@ -229,10 +257,18 @@
     <q-dialog v-model="groupDialog">
       <q-card class="dmse-card" style="width: 100%; max-width: 400px">
         <q-card-section class="text-h6 text-weight-bold">{{ groupForm.id ? 'Edit Storage Group' : 'Add Storage Group' }}</q-card-section>
-        <q-card-section class="q-gutter-sm">
-          <q-input v-model="groupForm.code" outlined dense label="Code *" />
-          <q-input v-model="groupForm.name" outlined dense label="Name *" />
-          <q-input v-model="groupForm.description" type="textarea" rows="2" outlined dense label="Description" />
+        <q-card-section>
+          <div class="dmse-schema-section dmse-schema-section-required">
+            <div class="dmse-schema-title dmse-schema-title-required">Required Parameters *</div>
+            <div class="q-gutter-y-sm">
+              <q-input v-model="groupForm.code" outlined dense label="Code *" />
+              <q-input v-model="groupForm.name" outlined dense label="Name *" />
+            </div>
+          </div>
+          <div class="dmse-schema-section dmse-schema-section-optional">
+            <div class="dmse-schema-title dmse-schema-title-optional">Optional Details</div>
+            <q-input v-model="groupForm.description" type="textarea" rows="2" outlined dense label="Description" />
+          </div>
         </q-card-section>
         <q-card-actions align="right">
           <q-btn flat label="Cancel" v-close-popup />
@@ -245,11 +281,19 @@
     <q-dialog v-model="ruleDialog">
       <q-card class="dmse-card" style="width: 100%; max-width: 420px">
         <q-card-section class="text-h6 text-weight-bold">{{ ruleForm.id ? 'Edit Compatibility Rule' : 'Add Compatibility Rule' }}</q-card-section>
-        <q-card-section class="q-gutter-sm">
-          <q-select v-model="ruleForm.storage_group" :options="storageGroups" option-value="id" option-label="name" emit-value map-options outlined dense label="Storage Group *" />
-          <q-select v-model="ruleForm.cabinet_type" :options="cabinetTypes" option-value="id" option-label="name" emit-value map-options outlined dense label="Cabinet Type *" />
-          <q-select v-model="ruleForm.rule_mode" :options="['allowed', 'warn', 'block']" outlined dense label="Rule Mode *" />
-          <q-input v-model="ruleForm.note" outlined dense label="Note" />
+        <q-card-section>
+          <div class="dmse-schema-section dmse-schema-section-required">
+            <div class="dmse-schema-title dmse-schema-title-required">Required Parameters *</div>
+            <div class="q-gutter-y-sm">
+              <q-select v-model="ruleForm.storage_group" :options="storageGroups" option-value="id" option-label="name" emit-value map-options outlined dense label="Storage Group *" />
+              <q-select v-model="ruleForm.cabinet_type" :options="cabinetTypes" option-value="id" option-label="name" emit-value map-options outlined dense label="Cabinet Type *" />
+              <q-select v-model="ruleForm.rule_mode" :options="['allowed', 'warn', 'block']" outlined dense label="Rule Mode *" />
+            </div>
+          </div>
+          <div class="dmse-schema-section dmse-schema-section-optional">
+            <div class="dmse-schema-title dmse-schema-title-optional">Optional Details</div>
+            <q-input v-model="ruleForm.note" outlined dense label="Note" />
+          </div>
         </q-card-section>
         <q-card-actions align="right">
           <q-btn flat label="Cancel" v-close-popup />
@@ -262,18 +306,27 @@
     <q-dialog v-model="supplierDialog">
       <q-card class="dmse-card" style="width: 100%; max-width: 440px">
         <q-card-section class="text-h6 text-weight-bold">{{ supplierForm.id ? 'Edit Supplier' : 'Add Supplier' }}</q-card-section>
-        <q-card-section class="q-gutter-sm">
-          <div class="row q-col-gutter-sm">
-            <q-input v-model="supplierForm.code" outlined dense label="Code (auto if blank)" class="col-5" />
-            <q-input v-model="supplierForm.name" outlined dense label="Supplier Name *" class="col-7" />
+        <q-card-section>
+          <div class="dmse-schema-section dmse-schema-section-required">
+            <div class="dmse-schema-title dmse-schema-title-required">Required Parameters *</div>
+            <q-input v-model="supplierForm.name" outlined dense label="Supplier Name *" />
           </div>
-          <q-input v-model="supplierForm.contact_name" outlined dense label="Contact Name" />
-          <div class="row q-col-gutter-sm">
-            <q-input v-model="supplierForm.email" type="email" outlined dense label="Email" class="col-7" />
-            <q-input v-model="supplierForm.phone" outlined dense label="Phone" class="col-5" />
+          <div class="dmse-schema-section dmse-schema-section-auto">
+            <div class="dmse-schema-title dmse-schema-title-auto">Auto-Generated (Optional Override)</div>
+            <q-input v-model="supplierForm.code" outlined dense label="Code (auto-generated if blank)" />
           </div>
-          <q-input v-model="supplierForm.catalog_url" outlined dense label="Catalog URL" />
-          <q-toggle v-model="supplierForm.is_active" label="Active" color="positive" />
+          <div class="dmse-schema-section dmse-schema-section-optional">
+            <div class="dmse-schema-title dmse-schema-title-optional">Optional Details</div>
+            <div class="q-gutter-y-sm">
+              <q-input v-model="supplierForm.contact_name" outlined dense label="Contact Name" />
+              <div class="row q-col-gutter-sm">
+                <q-input v-model="supplierForm.email" type="email" outlined dense label="Email" class="col-7" />
+                <q-input v-model="supplierForm.phone" outlined dense label="Phone" class="col-5" />
+              </div>
+              <q-input v-model="supplierForm.catalog_url" outlined dense label="Catalog URL" />
+              <q-toggle v-model="supplierForm.is_active" label="Active" color="positive" />
+            </div>
+          </div>
         </q-card-section>
         <q-card-actions align="right">
           <q-btn flat label="Cancel" v-close-popup />

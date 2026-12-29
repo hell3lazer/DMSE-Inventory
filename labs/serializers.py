@@ -61,3 +61,17 @@ class LocationSerializer(serializers.ModelSerializer):
             'updated_at',
         ]
         read_only_fields = ['id', 'created_at', 'updated_at']
+
+    def validate(self, attrs):
+        if self.instance and 'lab' in attrs and attrs['lab'].id != self.instance.lab_id:
+            c_count = self.instance.containers.count()
+            eq_count = self.instance.equipment_assets.count()
+            if c_count or eq_count:
+                raise serializers.ValidationError({
+                    'lab': (
+                        f'Cannot move location "{self.instance.code}" to another lab while '
+                        f'{c_count} container(s) and {eq_count} equipment asset(s) are assigned to it. '
+                        'Transfer those items first.'
+                    )
+                })
+        return attrs

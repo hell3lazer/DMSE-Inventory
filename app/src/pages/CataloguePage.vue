@@ -55,32 +55,47 @@
     <q-dialog v-model="dialog">
       <q-card class="dmse-card" style="width: 100%; max-width: 480px">
         <q-card-section class="text-h6 text-weight-bold">{{ editingId ? 'Edit Catalogue Item' : 'Create Catalogue Item' }}</q-card-section>
-        <q-card-section class="q-gutter-sm scroll" style="max-height: 70vh">
-          <q-input v-model="form.sku" outlined dense :label="editingId ? 'SKU (preserved if unchanged)' : 'SKU (auto-generated if blank)'" />
-          <q-input v-model="form.name" outlined dense label="Name *" />
-          <div class="row q-col-gutter-sm">
-            <q-select v-model="form.item_type" :options="['chemical', 'glassware', 'equipment', 'consumable']" outlined dense label="Type" class="col-6" />
-            <q-input v-model="form.default_unit" outlined dense label="Default Unit" class="col-6" />
-          </div>
-          <div class="row q-col-gutter-sm">
-            <q-input v-model="form.category" outlined dense label="Category" class="col-6" />
-            <q-input v-model="form.reorder_level" type="number" outlined dense label="Reorder Threshold" class="col-6" />
-          </div>
-          <template v-if="form.item_type === 'chemical'">
-            <div class="row q-col-gutter-sm">
-              <q-input v-model="form.cas_number" outlined dense label="CAS Number" class="col-6" />
-              <q-input v-model="form.formula" outlined dense label="Formula" class="col-6" />
+        <q-card-section class="scroll" style="max-height: 70vh">
+          <div class="dmse-schema-section dmse-schema-section-required">
+            <div class="dmse-schema-title dmse-schema-title-required">Required Parameters *</div>
+            <div class="q-gutter-y-sm">
+              <q-input v-model="form.name" outlined dense label="Name *" />
+              <div class="row q-col-gutter-sm">
+                <q-select v-model="form.item_type" :options="['chemical', 'glassware', 'equipment', 'consumable']" outlined dense label="Type *" class="col-6" />
+                <q-input v-model="form.default_unit" outlined dense label="Default Unit *" class="col-6" />
+              </div>
             </div>
-            <div class="row q-col-gutter-sm">
-              <q-select v-model="form.hazard_level" :options="['low', 'medium', 'high', 'extreme']" outlined dense label="Hazard Level" class="col-6" />
-              <q-input v-model="form.density_g_per_ml" type="number" step="any" outlined dense label="Density (g/mL)" class="col-6" />
+          </div>
+
+          <div class="dmse-schema-section dmse-schema-section-auto">
+            <div class="dmse-schema-title dmse-schema-title-auto">Auto-Generated (Optional Override)</div>
+            <q-input v-model="form.sku" outlined dense :label="editingId ? 'SKU (preserved if unchanged)' : 'SKU (auto-generated if blank)'" />
+          </div>
+
+          <div class="dmse-schema-section dmse-schema-section-optional">
+            <div class="dmse-schema-title dmse-schema-title-optional">Optional Details</div>
+            <div class="q-gutter-y-sm">
+              <div class="row q-col-gutter-sm">
+                <q-input v-model="form.category" outlined dense label="Category" class="col-6" />
+                <q-input v-model="form.reorder_level" type="number" outlined dense label="Reorder Threshold" class="col-6" />
+              </div>
+              <template v-if="form.item_type === 'chemical'">
+                <div class="row q-col-gutter-sm">
+                  <q-input v-model="form.cas_number" outlined dense label="CAS Number" class="col-6" />
+                  <q-input v-model="form.formula" outlined dense label="Formula" class="col-6" />
+                </div>
+                <div class="row q-col-gutter-sm">
+                  <q-select v-model="form.hazard_level" :options="['low', 'medium', 'high', 'extreme']" outlined dense label="Hazard Level" class="col-6" />
+                  <q-input v-model="form.density_g_per_ml" type="number" step="any" outlined dense label="Density (g/mL)" class="col-6" />
+                </div>
+                <q-select v-model="form.storage_group" :options="storageGroups" option-value="id" option-label="name" emit-value map-options outlined dense label="Storage Group" clearable />
+                <q-input v-model="form.ghs_text" outlined dense label="GHS Pictograms (comma-separated)" />
+                <q-checkbox v-model="form.is_controlled" label="Controlled Substance (requires Chemist confirmation)" />
+                <q-input v-model="form.sds_url" outlined dense label="SDS URL" />
+              </template>
+              <q-toggle v-model="form.is_active" label="Active" color="positive" />
             </div>
-            <q-select v-model="form.storage_group" :options="storageGroups" option-value="id" option-label="name" emit-value map-options outlined dense label="Storage Group" clearable />
-            <q-input v-model="form.ghs_text" outlined dense label="GHS Pictograms (comma-separated)" />
-            <q-checkbox v-model="form.is_controlled" label="Controlled Substance (requires Chemist confirmation)" />
-            <q-input v-model="form.sds_url" outlined dense label="SDS URL (optional)" />
-          </template>
-          <q-toggle v-model="form.is_active" label="Active" color="positive" />
+          </div>
         </q-card-section>
         <q-card-actions align="right">
           <q-btn flat label="Cancel" v-close-popup />

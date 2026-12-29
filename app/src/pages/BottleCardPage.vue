@@ -16,6 +16,64 @@
             <template v-slot:avatar><q-icon name="visibility" /></template>
             Viewing in <strong>Guest Read-Only</strong> mode. Sign in to log chemical consumption or checkouts.
           </q-banner>
+          <!-- Unassigned Pre-Printed QR Card -->
+          <q-card v-if="bottle.status === 'unassigned'" class="dmse-card q-mb-md">
+            <q-card-section>
+              <div class="row items-center justify-between q-mb-xs">
+                <div>
+                  <div class="text-overline text-secondary">PRE-PRINTED QR STICKER</div>
+                  <div class="text-h5 text-weight-bold text-primary">{{ bottle.container_code }}</div>
+                </div>
+                <q-chip color="secondary" text-color="white" class="text-uppercase">Unassigned</q-chip>
+              </div>
+              <div class="text-body2" style="color: var(--muted)">
+                This QR code is reserved in the database but is not yet linked to a chemical or bottle.
+              </div>
+            </q-card-section>
+
+            <q-separator />
+
+            <q-card-section v-if="auth.canReviewLogs">
+              <div class="text-subtitle1 text-weight-bold q-mb-sm">Link Chemical to This Bottle</div>
+              <q-form @submit.prevent="submitAssignBottle">
+                <div class="dmse-schema-section dmse-schema-section-required">
+                  <div class="dmse-schema-title dmse-schema-title-required">Required Parameters *</div>
+                  <div class="q-gutter-y-sm">
+                    <q-select v-model="assignForm.item" :options="items" option-value="id" option-label="name" emit-value map-options outlined dense label="Chemical / Item *" required />
+                    <q-select v-model="assignForm.lab" :options="labs" option-value="id" :option-label="(l) => `${l.code} — ${l.name}`" emit-value map-options outlined dense label="Lab *" required />
+                    <div class="row q-col-gutter-sm">
+                      <q-input v-model="assignForm.initial_quantity" type="number" step="any" min="0.0001" outlined dense label="Initial Quantity *" class="col-7" required />
+                      <q-select v-model="assignForm.unit" :options="unitOptions" outlined dense label="Unit *" class="col-5" required />
+                    </div>
+                  </div>
+                </div>
+
+                <div class="dmse-schema-section dmse-schema-section-optional">
+                  <div class="dmse-schema-title dmse-schema-title-optional">Optional Details</div>
+                  <div class="q-gutter-y-sm">
+                    <q-select v-model="assignForm.location" :options="locationsForAssignLab" option-value="id" option-label="name" emit-value map-options outlined dense label="Storage Location" clearable />
+                    <div class="row q-col-gutter-sm">
+                      <q-input v-model="assignForm.lot_number" outlined dense label="Lot Number" class="col-6" />
+                      <q-input v-model="assignForm.manufacturer_sku" outlined dense label="Manufacturer SKU" class="col-6" />
+                    </div>
+                    <q-input v-model="assignForm.expiry_date" type="date" outlined dense stack-label label="Expiry Date" />
+                    <q-input v-model="assignForm.notes" type="textarea" rows="2" outlined dense label="Notes" />
+                  </div>
+                </div>
+
+                <q-btn type="submit" class="dmse-gradient-btn full-width q-mt-sm" icon="link" label="Link & Activate Bottle" :loading="assigning" />
+              </q-form>
+            </q-card-section>
+
+            <q-card-section v-else>
+              <q-banner rounded class="bg-blue-1 text-primary">
+                <template v-slot:avatar><q-icon name="info" /></template>
+                Please ask lab staff or a Chemist to assign a chemical to <strong>{{ bottle.container_code }}</strong> before logging consumption.
+              </q-banner>
+            </q-card-section>
+          </q-card>
+
+          <template v-else>
           <q-banner v-if="bottle.status === 'quarantined' || bottle.status === 'disposed'" class="bg-negative text-white q-mb-md rounded-borders">
             This container is marked <strong>{{ bottle.status.toUpperCase() }}</strong> and cannot be used or removed.
           </q-banner>
@@ -165,6 +223,10 @@
               <div class="col-6">
                 <div class="text-caption text-grey-6">Expiry & Lot</div>
                 <div class="text-body2">{{ bottle.expiry_date || 'No expiry' }} · Lot {{ bottle.lot_number || 'N/A' }}</div>
+              </div>
+              <div class="col-12" v-if="bottle.manufacturer_sku">
+                <div class="text-caption text-grey-6">Manufacturer SKU</div>
+                <div class="text-body2"><code>{{ bottle.manufacturer_sku }}</code></div>
               </div>
               <div class="col-12" v-if="bottle.chemical_profile?.safety_notes">
                 <div class="text-caption text-grey-6">Safety Notes</div>
@@ -350,6 +412,7 @@
               </q-form>
             </q-card-section>
           </q-card>
+          </template>
         </template>
       </div>
     </div>
@@ -373,10 +436,26 @@ const auth = useAuthStore()
 
 const bottle = ref(null)
 const labs = ref([])
+const items = ref([])
+const locations = ref([])
 const loading = ref(true)
 const errorMsg = ref('')
 const qrDialog = ref(false)
 const actionMode = ref('consume')
+const assigning = ref(false)
+const assignForm = ref({
+  item: null,
+  lab: null,
+  location: null,
+  initial_quantity: '',
+  unit: 'mL',
+  lot_number: '',
+  manufacturer_sku: '',
+  expiry_date: '',
+  notes: ''
+})
+
+const locationsForAssignLab = computed(() => locations.value.filter((l) => !assignForm.value.lab || l.lab === assignForm.value.lab))
 
 const amount = ref('')
 const unit = ref('mL')
@@ -432,7 +511,7 @@ const canReturnActiveCheckout = computed(() => {
 })
 
 function statusColor(st) {
-  return { active: 'positive', empty: 'grey-7', quarantined: 'warning', disposed: 'negative' }[st] || 'primary'
+  return { unassigned: 'secondary', active: 'positive', empty: 'grey-7', quarantined: 'warning', disposed: 'negative' }[st] || 'primary'
 }
 
 function formatDateTime(iso) {
@@ -450,13 +529,43 @@ async function loadBottle() {
     ])
     bottle.value = bRes.data
     labs.value = lRes.data.results || lRes.data
-    unit.value = bRes.data.unit
-    checkoutForm.value.upfront_unit = bRes.data.unit
-    returnForm.value.consumed_unit = bRes.data.unit
+    if (bRes.data.status === 'unassigned') {
+      assignForm.value.lab = bRes.data.lab || null
+      if (auth.canReviewLogs) {
+        const [iRes, locRes] = await Promise.all([
+          api.get('/items/', { params: { page_size: 200 } }),
+          api.get('/locations/', { params: { page_size: 200 } })
+        ])
+        items.value = iRes.data.results || iRes.data
+        locations.value = locRes.data.results || locRes.data
+      }
+    } else {
+      unit.value = bRes.data.unit
+      checkoutForm.value.upfront_unit = bRes.data.unit
+      returnForm.value.consumed_unit = bRes.data.unit
+    }
   } catch (err) {
-    errorMsg.value = extractErrorMessage(err, 'QR code is invalid or has been voided.')
+    errorMsg.value = extractErrorMessage(err, 'QR code is invalid or not found.')
   } finally {
     loading.value = false
+  }
+}
+
+async function submitAssignBottle() {
+  assigning.value = true
+  try {
+    const payload = { ...assignForm.value }
+    if (!payload.expiry_date) delete payload.expiry_date
+    const { data } = await api.post(`/containers/${bottle.value.id}/assign/`, payload)
+    $q.notify({
+      type: data.storage_warning ? 'warning' : 'positive',
+      message: data.storage_warning || `Linked ${data.item_name} to ${data.container_code}.`
+    })
+    await loadBottle()
+  } catch (err) {
+    $q.notify({ type: 'negative', message: extractErrorMessage(err, 'Failed to link bottle') })
+  } finally {
+    assigning.value = false
   }
 }
 

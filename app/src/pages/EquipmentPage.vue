@@ -60,12 +60,23 @@
     <q-dialog v-model="assetDialog">
       <q-card class="dmse-card" style="width: 100%; max-width: 420px">
         <q-card-section class="text-h6 text-weight-bold">{{ assetForm.id ? 'Edit Equipment Asset' : 'Register Equipment Asset' }}</q-card-section>
-        <q-card-section class="q-gutter-sm">
-          <q-select v-model="assetForm.item" :options="equipmentItems" option-value="id" option-label="name" emit-value map-options outlined dense label="Equipment Item *" />
-          <q-select v-model="assetForm.lab" :options="labs" option-value="id" option-label="code" emit-value map-options outlined dense label="Lab *" />
-          <q-input v-model="assetForm.asset_tag" outlined dense label="Asset Tag (e.g. EQ-001) *" />
-          <q-input v-model="assetForm.serial_number" outlined dense label="Serial Number" />
-          <q-select v-model="assetForm.status" :options="['available', 'checked_out', 'maintenance', 'retired']" outlined dense label="Status" />
+        <q-card-section>
+          <div class="dmse-schema-section dmse-schema-section-required">
+            <div class="dmse-schema-title dmse-schema-title-required">Required Parameters *</div>
+            <div class="q-gutter-y-sm">
+              <q-select v-model="assetForm.item" :options="equipmentItems" option-value="id" option-label="name" emit-value map-options outlined dense label="Equipment Item *" />
+              <q-select v-model="assetForm.lab" :options="labs" option-value="id" option-label="code" emit-value map-options outlined dense label="Lab *" />
+              <q-input v-model="assetForm.asset_tag" outlined dense label="Asset Tag (e.g. EQ-001) *" />
+            </div>
+          </div>
+
+          <div class="dmse-schema-section dmse-schema-section-optional">
+            <div class="dmse-schema-title dmse-schema-title-optional">Optional Details</div>
+            <div class="q-gutter-y-sm">
+              <q-input v-model="assetForm.serial_number" outlined dense label="Serial Number" />
+              <q-select v-model="assetForm.status" :options="['available', 'checked_out', 'maintenance', 'retired']" outlined dense label="Status" />
+            </div>
+          </div>
         </q-card-section>
         <q-card-actions align="right">
           <q-btn flat label="Cancel" v-close-popup />

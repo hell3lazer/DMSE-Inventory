@@ -6,7 +6,7 @@ from django.utils import timezone
 
 from labs.models import Lab, Location
 from usage.models import ContainerCheckout, UsageLog
-from .importer import TEMPLATE_HEADERS
+from .importer import TEMPLATE_HEADERS, apply_xlsx_text_formats
 from .labels import build_qr_url
 from .models import Container, Item, LedgerEntry
 
@@ -23,27 +23,28 @@ def _fmt_decimal(val) -> str:
 def build_roundtrip_rows(containers, *, quantity_mode: str = 'current', request=None) -> list[dict]:
     rows = []
     for c in containers:
-        prof = getattr(c.item, 'chemical_profile', None)
+        prof = getattr(c.item, 'chemical_profile', None) if c.item_id else None
         qty = c.initial_quantity if quantity_mode == 'initial' else c.current_quantity
         rows.append({
             'id': c.id,
-            'lab_code': c.lab.code,
+            'lab_code': c.lab.code if c.lab_id else '',
             'location_code': c.location.code if c.location else '',
-            'item_name': c.item.name,
-            'sku': c.item.sku,
+            'item_name': c.item.name if c.item_id else '',
+            'sku': c.item.sku if c.item_id else '',
             'cas_number': prof.cas_number if prof else '',
             'formula': prof.formula if prof else '',
-            'category': c.item.category,
-            'hazard_level': prof.hazard_level if prof else 'low',
+            'category': c.item.category if c.item_id else '',
+            'hazard_level': prof.hazard_level if prof else '',
             'ghs_pictograms': ','.join(prof.ghs_pictograms or []) if prof else '',
             'is_controlled': 'true' if (prof and prof.is_controlled) else 'false',
             'storage_group_code': prof.storage_group.code if (prof and prof.storage_group) else '',
             'density_g_per_ml': _fmt_decimal(prof.density_g_per_ml) if prof else '',
-            'reorder_level': _fmt_decimal(c.item.reorder_level),
+            'reorder_level': _fmt_decimal(c.item.reorder_level) if c.item_id else '',
             'container_code': c.container_code,
             'lot_number': c.lot_number,
+            'manufacturer_sku': c.manufacturer_sku,
             'supplier_name': c.supplier.name if c.supplier else '',
-            'initial_quantity': _fmt_decimal(qty),
+            'initial_quantity': _fmt_decimal(qty) if c.item_id else '',
             'unit': c.unit,
             'received_date': c.received_date.isoformat() if c.received_date else '',
             'expiry_date': c.expiry_date.isoformat() if c.expiry_date else '',
@@ -67,10 +68,11 @@ def export_roundtrip_xlsx(containers, *, quantity_mode: str = 'current') -> byte
     rows = build_roundtrip_rows(containers, quantity_mode=quantity_mode)
     wb = openpyxl.Workbook()
     ws = wb.active
-    ws.title = 'Inventory Import'
+    ws.title = 'Containers'
     ws.append(TEMPLATE_HEADERS)
     for r in rows:
         ws.append([r[col] for col in TEMPLATE_HEADERS])
+    apply_xlsx_text_formats(ws, TEMPLATE_HEADERS)
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
@@ -79,21 +81,23 @@ def export_roundtrip_xlsx(containers, *, quantity_mode: str = 'current') -> byte
 def export_full_backup_xlsx(*, containers, lab_ids: list[int] | None = None, quantity_mode: str = 'current') -> bytes:
     wb = openpyxl.Workbook()
 
-    # Sheet 1: Exact 21-column round-trip format
+    # Sheet 1: Exact round-trip format
     ws1 = wb.active
     ws1.title = 'Containers (Import Format)'
     ws1.append(TEMPLATE_HEADERS)
     for r in build_roundtrip_rows(containers, quantity_mode=quantity_mode):
         ws1.append([r[col] for col in TEMPLATE_HEADERS])
+    apply_xlsx_text_formats(ws1, TEMPLATE_HEADERS)
 
     # Sheet 2: Chemical & Item Catalogue
     ws2 = wb.create_sheet('Chemical & Item Catalogue')
-    ws2.append([
+    cat_headers = [
         'sku', 'name', 'item_type', 'category', 'default_unit', 'reorder_level',
         'cas_number', 'formula', 'hazard_level', 'signal_word', 'ghs_pictograms',
         'is_controlled', 'regulation_category', 'storage_group_code', 'density_g_per_ml',
         'sds_url', 'sds_revision_date', 'is_active',
-    ])
+    ]
+    ws2.append(cat_headers)
     for item in Item.objects.select_related('chemical_profile', 'chemical_profile__storage_group').order_by('sku'):
         prof = getattr(item, 'chemical_profile', None)
         ws2.append([
@@ -116,6 +120,7 @@ def export_full_backup_xlsx(*, containers, lab_ids: list[int] | None = None, qua
             prof.sds_revision_date.isoformat() if (prof and prof.sds_revision_date) else '',
             'true' if item.is_active else 'false',
         ])
+    apply_xlsx_text_formats(ws2, cat_headers)
 
     # Sheet 3: Labs & Storage Locations
     ws3 = wb.create_sheet('Labs & Storage Locations')

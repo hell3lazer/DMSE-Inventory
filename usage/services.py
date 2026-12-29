@@ -64,6 +64,8 @@ def submit_usage_log(
         'item', 'item__chemical_profile', 'lab'
     ).get(pk=container_id)
 
+    if container.status == Container.STATUS_UNASSIGNED or not container.item_id:
+        raise ValidationError('This pre-printed QR container is not linked to a chemical yet.')
     if container.status == Container.STATUS_DISPOSED:
         raise ValidationError('Cannot log usage against a disposed container.')
     if container.status == Container.STATUS_QUARANTINED:
@@ -356,6 +358,8 @@ def submit_container_checkout(
         'item', 'item__chemical_profile', 'lab'
     ).get(pk=container_id)
 
+    if container.status == Container.STATUS_UNASSIGNED or not container.item_id:
+        raise ValidationError('This pre-printed QR container is not linked to a chemical yet.')
     if container.status == Container.STATUS_DISPOSED:
         raise ValidationError('Cannot remove a disposed container.')
     if container.status == Container.STATUS_QUARANTINED:

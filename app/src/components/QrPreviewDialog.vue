@@ -3,9 +3,10 @@
     <q-card class="dmse-card" style="min-width: 340px; max-width: 440px; width: 100%">
       <q-card-section class="row items-center justify-between">
         <div>
-          <div class="text-h6 text-weight-bold">{{ container?.item_name }}</div>
+          <div class="text-h6 text-weight-bold">{{ container?.item_name || 'Unassigned QR Sticker' }}</div>
           <div class="text-caption" style="color: var(--muted)">
-            {{ container?.lab_code }} · {{ container?.location_name || 'Unassigned' }}
+            <template v-if="container?.lab_code">{{ container.lab_code }} · {{ container.location_name || 'Unassigned Location' }}</template>
+            <template v-else>Pre-printed container code (not yet linked to a chemical)</template>
           </div>
         </div>
         <q-btn flat round dense icon="close" v-close-popup />

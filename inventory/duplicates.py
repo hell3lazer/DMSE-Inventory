@@ -37,11 +37,12 @@ def _container_dict(c: Container) -> dict:
         'container_code': c.container_code,
         'qr_token': c.qr_token,
         'custom_qr_url': c.custom_qr_url,
-        'item_name': c.item.name,
-        'item_sku': c.item.sku,
-        'lab_code': c.lab.code,
+        'item_name': c.item.name if c.item_id else 'Unassigned QR',
+        'item_sku': c.item.sku if c.item_id else '',
+        'lab_code': c.lab.code if c.lab_id else '',
         'location_code': c.location.code if c.location else '',
         'lot_number': c.lot_number,
+        'manufacturer_sku': c.manufacturer_sku,
         'current_quantity': str(c.current_quantity),
         'unit': c.unit,
         'status': c.status,
@@ -118,7 +119,7 @@ def detect_duplicates(entity_type: str = 'all') -> dict:
 
     if entity_type in ('all', 'containers'):
         containers = list(
-            Container.objects.exclude(status=Container.STATUS_DISPOSED)
+            Container.objects.exclude(status__in=[Container.STATUS_DISPOSED, Container.STATUS_UNASSIGNED])
             .select_related('item', 'lab', 'location')
             .prefetch_related('usage_logs', 'ledger_entries')
         )
@@ -248,8 +249,8 @@ def merge_duplicates(
         for dup in dups:
             if not primary.lot_number and dup.lot_number:
                 primary.lot_number = dup.lot_number
-            if not primary.catalog_number and dup.catalog_number:
-                primary.catalog_number = dup.catalog_number
+            if not primary.manufacturer_sku and dup.manufacturer_sku:
+                primary.manufacturer_sku = dup.manufacturer_sku
             if not primary.expiry_date and dup.expiry_date:
                 primary.expiry_date = dup.expiry_date
             if not primary.supplier_id and dup.supplier_id:

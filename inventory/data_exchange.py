@@ -23,8 +23,22 @@ from equipment.models import CheckoutRecord, EquipmentAsset
 from labs.models import CabinetType, Lab, Location
 from usage.models import ContainerCheckout, UsageLog
 from .exporter import _fmt_decimal, build_roundtrip_rows
-from .importer import TEMPLATE_HEADERS as CONTAINER_HEADERS
-from .importer import _parse_bool, _parse_date, _parse_int_id, _read_rows, import_inventory_file
+from .importer import (
+    CONTAINER_AUTO_HEADERS,
+    CONTAINER_FIELD_NOTES,
+    CONTAINER_REQUIRED_HEADERS,
+    TEMPLATE_HEADERS as CONTAINER_HEADERS,
+    _parse_bool,
+    _parse_date,
+    _parse_int_id,
+    _unknown_header_warnings,
+    append_schema_sheet,
+    apply_xlsx_text_formats,
+    import_inventory_file,
+    read_rows_with_headers,
+    style_template_sheet,
+    validate_cas_number,
+)
 from .models import (
     ChemicalProfile,
     Container,
@@ -48,6 +62,13 @@ ENTITY_SPECS = [
             'id', 'code', 'name', 'building', 'floor', 'room', 'description',
             'incharge_name', 'incharge_email', 'incharge_phone', 'is_active',
         ],
+        'required_headers': ['code', 'name'],
+        'auto_headers': [],
+        'field_notes': {
+            'code': 'Unique lab code (e.g., DMSE-SYN).',
+            'name': 'Full laboratory name.',
+            'is_active': 'true or false (defaults to true).',
+        },
         'sample': [
             '', 'DMSE-SYN', 'Materials Synthesis Lab', 'Block B', '2', 'B201',
             'Primary synthesis lab', 'Dr. Perera', 'perera@uom.lk', '0112650000', 'true',
@@ -63,6 +84,13 @@ ENTITY_SPECS = [
             'id', 'lab_code', 'location_code', 'location_name', 'cabinet_type_code',
             'cabinet_type_name', 'room', 'cabinet', 'shelf', 'notes', 'is_active',
         ],
+        'required_headers': ['lab_code', 'location_code', 'location_name', 'cabinet_type_code'],
+        'auto_headers': [],
+        'field_notes': {
+            'lab_code': 'Existing owning lab code.',
+            'location_code': 'Unique code inside that lab.',
+            'cabinet_type_code': 'Cabinet type code (auto-created if new).',
+        },
         'sample': [
             '', 'DMSE-SYN', 'SYN-F1', 'Flammables Cabinet 1', 'FLAM',
             'Flammables Cabinet', 'B201', 'Cabinet F1', 'Shelf 1', '', 'true',
@@ -78,6 +106,11 @@ ENTITY_SPECS = [
             'id', 'storage_group_code', 'storage_group_name', 'cabinet_type_code',
             'cabinet_type_name', 'rule_mode', 'note',
         ],
+        'required_headers': ['storage_group_code', 'cabinet_type_code'],
+        'auto_headers': [],
+        'field_notes': {
+            'rule_mode': 'allowed, warn, or block (defaults to warn).',
+        },
         'sample': [
             '', 'FLAM', 'Flammables', 'ACID', 'Corrosives / Acid Cabinet',
             'block', 'Never store flammables with acids',
@@ -96,6 +129,13 @@ ENTITY_SPECS = [
             'h_statements', 'p_statements', 'safety_notes', 'storage_group_code',
             'is_controlled', 'regulation_category', 'sds_url', 'sds_revision_date', 'is_active',
         ],
+        'required_headers': ['name'],
+        'auto_headers': ['sku'],
+        'field_notes': {
+            'sku': 'Blank auto-generates CHEM-XXXXX / GLAS-XXXXX; preserved on merge/overwrite.',
+            'cas_number': 'Stored as text (e.g., 67-64-1). Excel date values are rejected.',
+            'item_type': 'chemical, glassware, equipment, or consumable.',
+        },
         'sample': [
             '', '', 'Acetone (AR)', 'chemical', 'Solvent', 'mL', '500',
             'Analytical grade solvent', '67-64-1', 'C3H6O', '58.08', 'liquid',
@@ -111,10 +151,13 @@ ENTITY_SPECS = [
         'importable': True,
         'exportable': True,
         'headers': list(CONTAINER_HEADERS),
+        'required_headers': list(CONTAINER_REQUIRED_HEADERS),
+        'auto_headers': list(CONTAINER_AUTO_HEADERS),
+        'field_notes': dict(CONTAINER_FIELD_NOTES),
         'sample': [
             '', 'DMSE-SYN', 'SYN-F1', 'Acetone (AR)', '', '67-64-1', 'C3H6O',
             'Solvent', 'medium', 'flammable,irritant', 'false', 'FLAM', '0.7845',
-            '500', '', 'LOT-2026-01', 'Sigma-Aldrich', '2500', 'mL',
+            '500', '', 'LOT-2026-01', '179124-2.5L', 'Sigma-Aldrich', '2500', 'mL',
             '2026-01-15', '2028-01-15', 'Analytical grade', '',
         ],
     },
@@ -129,6 +172,12 @@ ENTITY_SPECS = [
             'lab_code', 'location_code', 'status', 'last_calibrated_date',
             'calibration_due_date', 'maintenance_notes',
         ],
+        'required_headers': ['asset_tag', 'item_name', 'lab_code'],
+        'auto_headers': ['item_sku'],
+        'field_notes': {
+            'location_code': 'Must belong to the specified lab_code.',
+            'status': 'available, checked_out, maintenance, or retired.',
+        },
         'sample': [
             '', 'DMSE-EQ-001', '', 'Analytical Balance 0.1mg', 'equipment', 'SN-90210',
             'DMSE-SYN', '', 'available', '2026-01-10', '2027-01-10', '',
@@ -145,6 +194,12 @@ ENTITY_SPECS = [
             'phone', 'department', 'is_active', 'is_student', 'is_chemist',
             'is_academic_staff', 'is_sys_admin', 'lab_roles',
         ],
+        'required_headers': ['email'],
+        'auto_headers': ['username'],
+        'field_notes': {
+            'username': 'Blank auto-generates unique username from ID, email, or name.',
+            'lab_roles': 'Semicolon-separated LAB_CODE:role (e.g., DMSE-SYN:technical_officer).',
+        },
         'sample': [
             '', 's2026001', 's2026001@uom.lk', 'Amaya', 'Perera', '260001A',
             '', 'DMSE', 'true', 'true', 'false', 'false', 'false', '',
@@ -259,6 +314,9 @@ def get_allowed_entities_payload(user) -> list[dict]:
         can_imp = can_user_import_entity(user, s['key'])
         can_exp = can_user_export_entity(user, s['key'])
         if can_imp or can_exp:
+            req_h = s.get('required_headers', [])
+            auto_h = s.get('auto_headers', [])
+            opt_h = [h for h in s['headers'] if h not in req_h and h not in auto_h]
             out.append({
                 'key': s['key'],
                 'label': s['label'],
@@ -267,6 +325,10 @@ def get_allowed_entities_payload(user) -> list[dict]:
                 'can_export': can_exp,
                 'audit_only': not s['importable'],
                 'headers': s['headers'],
+                'required_headers': req_h,
+                'auto_headers': auto_h,
+                'optional_headers': opt_h,
+                'field_notes': s.get('field_notes', {}),
             })
     return out
 
@@ -277,6 +339,7 @@ def build_template_bytes(entity_key: str, *, output: str = 'xlsx', user=None) ->
     if entity_key == 'all':
         wb = openpyxl.Workbook()
         first = True
+        schema_rows = []
         for spec in ENTITY_SPECS:
             if not spec['importable']:
                 continue
@@ -289,8 +352,26 @@ def build_template_bytes(entity_key: str, *, output: str = 'xlsx', user=None) ->
             ws.append(spec['headers'])
             if spec['sample']:
                 ws.append(spec['sample'])
+            req_h = spec.get('required_headers', [])
+            auto_h = spec.get('auto_headers', [])
+            style_template_sheet(ws, spec['headers'], req_h, auto_h)
+            apply_xlsx_text_formats(ws, spec['headers'])
+            notes = spec.get('field_notes', {})
+            for h in spec['headers']:
+                lvl = 'Required (new rows)' if h in req_h else ('Auto-Generated (Optional)' if h in auto_h else 'Optional')
+                schema_rows.append([spec['sheet'], h, lvl, notes.get(h, '')])
         if first:
             wb.active.title = 'Empty'
+        else:
+            sws = wb.create_sheet('Schema & Instructions')
+            sws.append(['Sheet', 'Column Header', 'Requirement', 'Description / Format'])
+            for r in schema_rows:
+                sws.append(r)
+            sws.column_dimensions['A'].width = 20
+            sws.column_dimensions['B'].width = 24
+            sws.column_dimensions['C'].width = 26
+            sws.column_dimensions['D'].width = 68
+            sws.freeze_panes = 'A2'
         buf = io.BytesIO()
         wb.save(buf)
         return (
@@ -314,6 +395,11 @@ def build_template_bytes(entity_key: str, *, output: str = 'xlsx', user=None) ->
     ws.append(spec['headers'])
     if spec['sample']:
         ws.append(spec['sample'])
+    req_h = spec.get('required_headers', [])
+    auto_h = spec.get('auto_headers', [])
+    style_template_sheet(ws, spec['headers'], req_h, auto_h)
+    apply_xlsx_text_formats(ws, spec['headers'])
+    append_schema_sheet(wb, 'Schema & Instructions', spec['headers'], req_h, auto_h, spec.get('field_notes', {}))
     buf = io.BytesIO()
     wb.save(buf)
     return (
@@ -480,8 +566,10 @@ def _export_entity_rows(
             qs = qs.filter(container__lab_id__in=lab_ids)
         for e in qs:
             rows.append([
-                e.id, e.created_at.isoformat(), e.container.lab.code,
-                e.container.container_code, e.container.item.name,
+                e.id, e.created_at.isoformat(),
+                e.container.lab.code if e.container.lab_id else '',
+                e.container.container_code,
+                e.container.item.name if e.container.item_id else 'Unassigned',
                 e.entry_type, _fmt_decimal(e.delta_quantity),
                 _fmt_decimal(e.before_quantity), _fmt_decimal(e.after_quantity),
                 e.unit, e.actor.username, e.source_reference, e.note,
@@ -532,6 +620,9 @@ def export_entities_bytes(
         ws.append(spec['headers'])
         for r in _export_entity_rows(key, user=user, lab_ids=lab_ids, status_filter=status_filter, quantity_mode=quantity_mode, request=request):
             ws.append(r)
+        if template_format and spec['importable']:
+            style_template_sheet(ws, spec['headers'], spec.get('required_headers', []), spec.get('auto_headers', []))
+        apply_xlsx_text_formats(ws, spec['headers'])
 
     if len(entity_keys) > 1 and not template_format:
         ws_meta = wb.create_sheet('Backup Info')
@@ -579,10 +670,21 @@ def _replace_missing_records(model_cls, touched_ids: set[int], *, deactivate_fie
 def _import_labs_rows(rows, *, actor, dry_run, existing_mode, replace_missing=False):
     mode = _norm_mode(existing_mode)
     errors, preview, created, updated, skipped, touched = [], [], 0, 0, 0, set()
+    seen_ids, seen_codes = {}, {}
     for r in rows:
         rn = r['_row_num']
         row_id = _parse_int_id(r.get('id'))
         code, name = _s(r, 'code'), _s(r, 'name')
+        if row_id is not None:
+            if row_id in seen_ids:
+                errors.append({'row': rn, 'error': f'Duplicate id "{row_id}" in sheet (first seen on row {seen_ids[row_id]}).'})
+                continue
+            seen_ids[row_id] = rn
+        if code:
+            if code.lower() in seen_codes:
+                errors.append({'row': rn, 'error': f'Duplicate lab code "{code}" in sheet (first seen on row {seen_codes[code.lower()]}).'})
+                continue
+            seen_codes[code.lower()] = rn
         existing = (Lab.objects.filter(pk=row_id).first() if row_id else None) or (Lab.objects.filter(code__iexact=code).first() if code else None)
         if not existing and (not code or not name):
             errors.append({'row': rn, 'error': 'code and name are required for new labs.'})
@@ -629,16 +731,28 @@ def _import_locations_rows(rows, *, actor, dry_run, existing_mode, replace_missi
     mode = _norm_mode(existing_mode)
     errors, preview, created, updated, skipped, touched = [], [], 0, 0, 0, set()
     allowed_labs = None if (actor.effective_sys_admin or actor.is_chemist) else set(actor.managed_lab_ids([LabRole.ROLE_TECHNICAL_OFFICER]))
+    seen_ids, seen_keys = {}, {}
     for r in rows:
         rn = r['_row_num']
         row_id = _parse_int_id(r.get('id'))
         lab_code, loc_code, loc_name = _s(r, 'lab_code'), _s(r, 'location_code'), _s(r, 'location_name')
         cab_code, cab_name = _s(r, 'cabinet_type_code'), _s(r, 'cabinet_type_name')
+        if row_id is not None:
+            if row_id in seen_ids:
+                errors.append({'row': rn, 'error': f'Duplicate id "{row_id}" in sheet (first seen on row {seen_ids[row_id]}).'})
+                continue
+            seen_ids[row_id] = rn
         existing = Location.objects.select_related('lab').filter(pk=row_id).first() if row_id else None
         lab = Lab.objects.filter(code__iexact=lab_code).first() if lab_code else (existing.lab if existing else None)
         if not lab:
             errors.append({'row': rn, 'error': f'Unknown or missing lab_code "{lab_code}".'})
             continue
+        if loc_code:
+            nat_key = (lab.code.lower(), loc_code.lower())
+            if nat_key in seen_keys:
+                errors.append({'row': rn, 'error': f'Duplicate location_code "{loc_code}" in lab "{lab.code}" (first seen on row {seen_keys[nat_key]}).'})
+                continue
+            seen_keys[nat_key] = rn
         if allowed_labs is not None and lab.id not in allowed_labs:
             errors.append({'row': rn, 'error': f'No permission to modify locations in lab "{lab.code}".'})
             continue
@@ -692,6 +806,7 @@ def _import_storage_rules_rows(rows, *, actor, dry_run, existing_mode, replace_m
     mode = _norm_mode(existing_mode)
     errors, preview, created, updated, skipped, touched = [], [], 0, 0, 0, set()
     valid_modes = {c[0] for c in StorageCompatibilityRule.MODE_CHOICES}
+    seen_ids, seen_pairs = {}, {}
     for r in rows:
         rn = r['_row_num']
         row_id = _parse_int_id(r.get('id'))
@@ -700,6 +815,17 @@ def _import_storage_rules_rows(rows, *, actor, dry_run, existing_mode, replace_m
         if rmode not in valid_modes:
             errors.append({'row': rn, 'error': f'Invalid rule_mode "{rmode}" (allowed: allowed/warn/block).'})
             continue
+        if row_id is not None:
+            if row_id in seen_ids:
+                errors.append({'row': rn, 'error': f'Duplicate id "{row_id}" in sheet (first seen on row {seen_ids[row_id]}).'})
+                continue
+            seen_ids[row_id] = rn
+        if sg_code and cab_code:
+            pair = (sg_code.lower(), cab_code.lower())
+            if pair in seen_pairs:
+                errors.append({'row': rn, 'error': f'Duplicate storage rule "{sg_code}+{cab_code}" in sheet (first seen on row {seen_pairs[pair]}).'})
+                continue
+            seen_pairs[pair] = rn
         existing = StorageCompatibilityRule.objects.filter(pk=row_id).first() if row_id else None
         sg_obj = StorageGroup.objects.filter(code__iexact=sg_code).first() if sg_code else None
         cab_obj = CabinetType.objects.filter(code__iexact=cab_code).first() if cab_code else None
@@ -741,6 +867,7 @@ def _import_catalogue_rows(rows, *, actor, dry_run, existing_mode, replace_missi
     errors, preview, created, updated, skipped, touched = [], [], 0, 0, 0, set()
     valid_types = {c[0] for c in Item.TYPE_CHOICES}
     valid_hazards = {c[0] for c in ChemicalProfile.HAZARD_CHOICES}
+    seen_ids, seen_skus = {}, {}
     for r in rows:
         rn = r['_row_num']
         row_id = _parse_int_id(r.get('id'))
@@ -750,6 +877,20 @@ def _import_catalogue_rows(rows, *, actor, dry_run, existing_mode, replace_missi
         if itype not in valid_types:
             errors.append({'row': rn, 'error': f'Invalid item_type "{itype}".'})
             continue
+        cas_clean, cas_err = validate_cas_number(r.get('cas_number'))
+        if cas_err:
+            errors.append({'row': rn, 'error': cas_err})
+            continue
+        if row_id is not None:
+            if row_id in seen_ids:
+                errors.append({'row': rn, 'error': f'Duplicate id "{row_id}" in sheet (first seen on row {seen_ids[row_id]}).'})
+                continue
+            seen_ids[row_id] = rn
+        if sku:
+            if sku.lower() in seen_skus:
+                errors.append({'row': rn, 'error': f'Duplicate sku "{sku}" in sheet (first seen on row {seen_skus[sku.lower()]}).'})
+                continue
+            seen_skus[sku.lower()] = rn
         existing = (
             (Item.objects.filter(pk=row_id).first() if row_id else None)
             or (Item.objects.filter(sku__iexact=sku).first() if sku else None)
@@ -818,7 +959,7 @@ def _import_catalogue_rows(rows, *, actor, dry_run, existing_mode, replace_missi
             sg = StorageGroup.objects.filter(code__iexact=sg_code).first() if sg_code else None
             prof, _ = ChemicalProfile.objects.get_or_create(item=item)
             for f in ('cas_number', 'formula', 'h_statements', 'p_statements', 'safety_notes', 'regulation_category', 'sds_url'):
-                val = _s(r, f)
+                val = cas_clean if f == 'cas_number' else _s(r, f)
                 if is_ov or val:
                     setattr(prof, f, val)
             if mw is not None or is_ov:
@@ -852,10 +993,21 @@ def _import_equipment_rows(rows, *, actor, dry_run, existing_mode, replace_missi
     errors, preview, created, updated, skipped, touched = [], [], 0, 0, 0, set()
     allowed_labs = None if (actor.effective_sys_admin or actor.is_chemist) else set(actor.managed_lab_ids([LabRole.ROLE_TECHNICAL_OFFICER]))
     valid_statuses = {c[0] for c in EquipmentAsset.STATUS_CHOICES}
+    seen_ids, seen_tags = {}, {}
     for r in rows:
         rn = r['_row_num']
         row_id = _parse_int_id(r.get('id'))
         tag, item_name, lab_code = _s(r, 'asset_tag'), _s(r, 'item_name'), _s(r, 'lab_code')
+        if row_id is not None:
+            if row_id in seen_ids:
+                errors.append({'row': rn, 'error': f'Duplicate id "{row_id}" in sheet (first seen on row {seen_ids[row_id]}).'})
+                continue
+            seen_ids[row_id] = rn
+        if tag:
+            if tag.lower() in seen_tags:
+                errors.append({'row': rn, 'error': f'Duplicate asset_tag "{tag}" in sheet (first seen on row {seen_tags[tag.lower()]}).'})
+                continue
+            seen_tags[tag.lower()] = rn
         existing = (EquipmentAsset.objects.select_related('lab', 'item').filter(pk=row_id).first() if row_id else None) or (EquipmentAsset.objects.filter(asset_tag__iexact=tag).first() if tag else None)
         lab = Lab.objects.filter(code__iexact=lab_code).first() if lab_code else (existing.lab if existing else None)
         if not lab:
@@ -867,7 +1019,17 @@ def _import_equipment_rows(rows, *, actor, dry_run, existing_mode, replace_missi
         if not existing and (not tag or not item_name):
             errors.append({'row': rn, 'error': 'asset_tag, item_name, and lab_code are required for new equipment.'})
             continue
-        loc = Location.objects.filter(lab=lab, code__iexact=_s(r, 'location_code')).first() if _s(r, 'location_code') else None
+        loc_code_raw = _s(r, 'location_code')
+        loc = None
+        if loc_code_raw:
+            loc = Location.objects.filter(lab=lab, code__iexact=loc_code_raw).first()
+            if not loc:
+                other_loc = Location.objects.select_related('lab').filter(code__iexact=loc_code_raw).first()
+                if other_loc:
+                    errors.append({'row': rn, 'error': f'Cross-lab location mismatch: location_code "{loc_code_raw}" belongs to lab "{other_loc.lab.code}", not "{lab.code}".'})
+                else:
+                    errors.append({'row': rn, 'error': f'Unknown location_code "{loc_code_raw}" in lab "{lab.code}".'})
+                continue
         try:
             last_cal = _parse_date(r.get('last_calibrated_date'))
             due_cal = _parse_date(r.get('calibration_due_date'))
@@ -936,11 +1098,27 @@ def _import_users_rows(rows, *, actor, dry_run, existing_mode, replace_missing=F
     mode = _norm_mode(existing_mode)
     errors, preview, created, updated, skipped, touched = [], [], 0, 0, 0, set()
     created_credentials = []
+    seen_ids, seen_usernames, seen_emails = {}, {}, {}
     for r in rows:
         rn = r['_row_num']
         row_id = _parse_int_id(r.get('id'))
         email = _s(r, 'email').lower()
         username = _s(r, 'username')
+        if row_id is not None:
+            if row_id in seen_ids:
+                errors.append({'row': rn, 'error': f'Duplicate id "{row_id}" in sheet (first seen on row {seen_ids[row_id]}).'})
+                continue
+            seen_ids[row_id] = rn
+        if username:
+            if username.lower() in seen_usernames:
+                errors.append({'row': rn, 'error': f'Duplicate username "{username}" in sheet (first seen on row {seen_usernames[username.lower()]}).'})
+                continue
+            seen_usernames[username.lower()] = rn
+        if email:
+            if email in seen_emails:
+                errors.append({'row': rn, 'error': f'Duplicate email "{email}" in sheet (first seen on row {seen_emails[email]}).'})
+                continue
+            seen_emails[email] = rn
         existing = (
             (User.objects.filter(pk=row_id).first() if row_id else None)
             or (User.objects.filter(username__iexact=username).first() if username else None)
@@ -1088,14 +1266,18 @@ _ROW_IMPORTERS = {
 def import_entity_file(file_obj, *, entity_key: str, filename: str, actor, dry_run: bool = False, existing_mode: str = 'merge', replace_missing: bool = False) -> dict:
     if entity_key == 'containers':
         return import_inventory_file(file_obj, filename=filename, actor=actor, dry_run=dry_run, existing_mode=existing_mode, replace_missing=replace_missing)
-    rows, init_errors = _read_rows(file_obj, filename)
+    rows, headers, init_errors = read_rows_with_headers(file_obj, filename)
     if init_errors:
-        return {'valid_count': 0, 'imported_count': 0, 'updated_count': 0, 'skipped_count': 0, 'removed_count': 0, 'error_count': len(init_errors), 'preview': [], 'errors': init_errors}
+        return {'valid_count': 0, 'imported_count': 0, 'updated_count': 0, 'skipped_count': 0, 'removed_count': 0, 'error_count': len(init_errors), 'preview': [], 'errors': init_errors, 'warnings': []}
+    warnings = _unknown_header_warnings(headers, SPEC_BY_KEY[entity_key]['headers'])
     importer = _ROW_IMPORTERS[entity_key]
     if dry_run:
-        return importer(rows, actor=actor, dry_run=True, existing_mode=existing_mode, replace_missing=replace_missing)
+        res = importer(rows, actor=actor, dry_run=True, existing_mode=existing_mode, replace_missing=replace_missing)
+        res['warnings'] = warnings + res.get('warnings', [])
+        return res
     with transaction.atomic():
         res = importer(rows, actor=actor, dry_run=False, existing_mode=existing_mode, replace_missing=replace_missing)
+        res['warnings'] = warnings + res.get('warnings', [])
         if res['error_count']:
             transaction.set_rollback(True)
             res['imported_count'] = 0
@@ -1105,11 +1287,12 @@ def import_entity_file(file_obj, *, entity_key: str, filename: str, actor, dry_r
         return res
 
 
-def _read_xlsx_sheet_rows(ws) -> list[dict]:
+def _read_xlsx_sheet_rows(ws) -> tuple[list[dict], list[str]]:
     rows_iter = ws.iter_rows(values_only=True)
     headers = [str(h).strip().lower() if h is not None else '' for h in next(rows_iter, [])]
-    if not headers:
-        return []
+    clean_headers = [h for h in headers if h]
+    if not clean_headers:
+        return [], []
     out = []
     for idx, values in enumerate(rows_iter, start=2):
         if not any(v is not None and str(v).strip() != '' for v in values):
@@ -1117,7 +1300,7 @@ def _read_xlsx_sheet_rows(ws) -> list[dict]:
         row_dict = {headers[i]: (values[i] if i < len(values) else None) for i in range(len(headers)) if headers[i]}
         row_dict['_row_num'] = idx
         out.append(row_dict)
-    return out
+    return out, clean_headers
 
 
 def import_combined_workbook(file_obj, *, actor, dry_run: bool = False, existing_mode: str = 'merge', replace_missing: bool = False) -> dict:
@@ -1165,11 +1348,13 @@ def import_combined_workbook(file_obj, *, actor, dry_run: bool = False, existing
                     replace_missing=(replace_missing and not dry_run),
                 )
             else:
-                rows = _read_xlsx_sheet_rows(ws)
+                rows, sh_headers = _read_xlsx_sheet_rows(ws)
+                sh_warnings = _unknown_header_warnings(sh_headers, spec['headers'])
                 res = _ROW_IMPORTERS[spec['key']](
                     rows, actor=actor, dry_run=False, existing_mode=existing_mode,
                     replace_missing=(replace_missing and not dry_run),
                 )
+                res['warnings'] = sh_warnings + res.get('warnings', [])
 
             total_errors += res.get('error_count', 0)
             total_imported += res.get('imported_count', 0)
@@ -1188,6 +1373,7 @@ def import_combined_workbook(file_obj, *, actor, dry_run: bool = False, existing
                 'removed_count': res.get('removed_count', 0),
                 'error_count': res.get('error_count', 0),
                 'errors': res.get('errors', []),
+                'warnings': res.get('warnings', []),
             })
 
     with transaction.atomic():

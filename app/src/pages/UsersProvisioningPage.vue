@@ -224,25 +224,36 @@
         </q-card-section>
         <q-separator />
 
-        <q-card-section class="q-gutter-sm scroll" style="max-height: 70vh">
-          <div class="row q-col-gutter-sm">
-            <div class="col-12 col-sm-6">
-              <q-input v-model="createForm.full_name" outlined dense label="Full Name *" />
+        <q-card-section class="scroll" style="max-height: 70vh">
+          <div class="dmse-schema-section dmse-schema-section-required">
+            <div class="dmse-schema-title dmse-schema-title-required">Required Parameters *</div>
+            <div class="row q-col-gutter-sm">
+              <div class="col-12 col-sm-6">
+                <q-input v-model="createForm.full_name" outlined dense label="Full Name *" />
+              </div>
+              <div class="col-12 col-sm-6">
+                <q-input v-model="createForm.email" type="email" outlined dense label="Email Address *" />
+              </div>
             </div>
-            <div class="col-12 col-sm-6">
-              <q-input v-model="createForm.email" type="email" outlined dense label="Email Address *" />
-            </div>
-            <div class="col-12 col-sm-6">
-              <q-input v-model="createForm.username" outlined dense label="Username (auto-generated if blank)" />
-            </div>
-            <div class="col-12 col-sm-6">
-              <q-input v-model="createForm.student_or_staff_id" outlined dense label="Staff / Student ID" />
-            </div>
-            <div class="col-12 col-sm-6">
-              <q-input v-model="createForm.phone" outlined dense label="Phone" />
-            </div>
-            <div class="col-12 col-sm-6">
-              <q-input v-model="createForm.department" outlined dense label="Department" />
+          </div>
+
+          <div class="dmse-schema-section dmse-schema-section-auto">
+            <div class="dmse-schema-title dmse-schema-title-auto">Auto-Generated (Optional Override)</div>
+            <q-input v-model="createForm.username" outlined dense label="Username (auto-generated if blank)" />
+          </div>
+
+          <div class="dmse-schema-section dmse-schema-section-optional">
+            <div class="dmse-schema-title dmse-schema-title-optional">Optional Profile Details</div>
+            <div class="row q-col-gutter-sm">
+              <div class="col-12 col-sm-4">
+                <q-input v-model="createForm.student_or_staff_id" outlined dense label="Staff / Student ID" />
+              </div>
+              <div class="col-12 col-sm-4">
+                <q-input v-model="createForm.phone" outlined dense label="Phone" />
+              </div>
+              <div class="col-12 col-sm-4">
+                <q-input v-model="createForm.department" outlined dense label="Department" />
+              </div>
             </div>
           </div>
 
@@ -354,9 +365,23 @@
             <q-btn outline size="sm" color="primary" icon="download" label=".xlsx Template" @click="downloadBulkTemplate('xlsx')" />
             <q-btn outline size="sm" color="secondary" icon="download" label=".csv Template" @click="downloadBulkTemplate('csv')" />
           </div>
-          <div class="text-caption" style="color: var(--muted)">
-            Columns: <code>full_name, email, username, student_or_staff_id, phone, department, is_student, is_chemist, is_academic_staff, is_sys_admin, lab_roles</code><br />
-            <code>lab_roles</code> format: <code>LAB-A:technical_officer;LAB-B:lab_attendant</code>
+          <div class="q-gutter-y-xs">
+            <div class="row items-center q-gutter-xs">
+              <span class="text-caption text-weight-bold text-negative" style="min-width: 112px">Required *:</span>
+              <q-badge color="red-1" text-color="negative" class="q-px-xs">full_name</q-badge>
+              <q-badge color="red-1" text-color="negative" class="q-px-xs">email</q-badge>
+            </div>
+            <div class="row items-center q-gutter-xs">
+              <span class="text-caption text-weight-bold text-primary" style="min-width: 112px">Auto-Generated:</span>
+              <q-badge color="indigo-1" text-color="primary" class="q-px-xs">username</q-badge>
+            </div>
+            <div class="row items-center q-gutter-xs">
+              <span class="text-caption text-weight-bold" style="min-width: 112px; color: var(--muted)">Optional:</span>
+              <q-badge v-for="col in ['student_or_staff_id', 'phone', 'department', 'is_student', 'is_chemist', 'is_academic_staff', 'is_sys_admin', 'lab_roles']" :key="col" color="grey-2" text-color="grey-8" class="q-px-xs">{{ col }}</q-badge>
+            </div>
+            <div class="text-caption" style="color: var(--muted)">
+              <code>lab_roles</code> format: <code>LAB-A:technical_officer;LAB-B:lab_attendant</code>
+            </div>
           </div>
           <q-file v-model="bulkAccountsFile" outlined dense clearable accept=".csv,.xlsx,.xlsm" label="Select .xlsx or .csv file">
             <template v-slot:prepend><q-icon name="upload_file" /></template>
@@ -598,10 +623,18 @@
     <q-dialog v-model="studentDialog">
       <q-card class="dmse-card" style="min-width: 360px">
         <q-card-section class="text-h6 text-weight-bold">Provision Student Account</q-card-section>
-        <q-card-section class="q-gutter-sm">
-          <q-input v-model="studForm.full_name" outlined dense label="Full Name" />
-          <q-input v-model="studForm.email" outlined dense label="Email" />
-          <q-input v-model="studForm.student_or_staff_id" outlined dense label="Student ID" />
+        <q-card-section>
+          <div class="dmse-schema-section dmse-schema-section-required">
+            <div class="dmse-schema-title dmse-schema-title-required">Required Parameters *</div>
+            <div class="q-gutter-y-sm">
+              <q-input v-model="studForm.full_name" outlined dense label="Full Name *" />
+              <q-input v-model="studForm.email" type="email" outlined dense label="Email *" />
+            </div>
+          </div>
+          <div class="dmse-schema-section dmse-schema-section-optional">
+            <div class="dmse-schema-title dmse-schema-title-optional">Optional Details</div>
+            <q-input v-model="studForm.student_or_staff_id" outlined dense label="Student ID" />
+          </div>
         </q-card-section>
         <q-card-actions align="right">
           <q-btn flat label="Cancel" v-close-popup />
@@ -614,7 +647,13 @@
       <q-card class="dmse-card" style="min-width: 380px">
         <q-card-section class="text-h6 text-weight-bold">Bulk Provision Students (CSV)</q-card-section>
         <q-card-section class="q-gutter-sm">
-          <div class="text-caption text-grey-6">CSV headers: <code>name,student_id,email</code></div>
+          <div class="row items-center q-gutter-xs">
+            <span class="text-caption text-weight-bold text-negative">Required *:</span>
+            <q-badge color="red-1" text-color="negative" class="q-px-xs">name</q-badge>
+            <q-badge color="red-1" text-color="negative" class="q-px-xs">email</q-badge>
+            <span class="text-caption text-weight-bold q-ml-sm" style="color: var(--muted)">Optional:</span>
+            <q-badge color="grey-2" text-color="grey-8" class="q-px-xs">student_id</q-badge>
+          </div>
           <q-file v-model="csvFile" outlined dense label="Select CSV file" accept=".csv" />
         </q-card-section>
         <q-card-actions align="right">

@@ -6,9 +6,10 @@ from django.utils import timezone
 
 from .models import (
     Container,
+    Item,
     LedgerEntry,
     StorageCompatibilityRule,
-    generate_qr_token,
+    allocate_next_container_code,
 )
 
 _VOLUME_IN_ML = {
@@ -127,6 +128,101 @@ def receive_container(*, actor, location=None, **container_kwargs) -> tuple[Cont
 
 
 @transaction.atomic
+def preprint_unassigned_containers(*, actor, count: int, lab=None, prefix: str = 'DMSE-CH', notes: str = '') -> list[Container]:
+    """Reserve `count` blank/unassigned container records with unique sequential codes for pre-printing QR stickers."""
+    if count < 1 or count > 200:
+        raise ValidationError('Batch count must be between 1 and 200.')
+    prefix_clean = (prefix or 'DMSE-CH').strip().upper()
+    if prefix_clean not in ('DMSE-CH', 'DMSE-LB'):
+        prefix_clean = 'DMSE-CH'
+    created = []
+    reserved: set[str] = set()
+    for _ in range(count):
+        code = allocate_next_container_code(prefix_clean, reserved=reserved)
+        reserved.add(code)
+        c = Container(
+            container_code=code,
+            qr_token=code,
+            item=None,
+            lab=lab,
+            location=None,
+            initial_quantity=Decimal('0'),
+            current_quantity=Decimal('0'),
+            unit='',
+            received_date=None,
+            status=Container.STATUS_UNASSIGNED,
+            notes=(notes or 'Pre-printed unassigned QR sticker').strip(),
+            created_by=actor,
+        )
+        c.full_clean()
+        c.save()
+        created.append(c)
+    return created
+
+
+@transaction.atomic
+def assign_unassigned_container(
+    *,
+    container_id: int,
+    actor,
+    item: Item,
+    lab,
+    initial_quantity: Decimal,
+    unit: str,
+    location=None,
+    supplier=None,
+    lot_number: str = '',
+    manufacturer_sku: str = '',
+    received_date=None,
+    expiry_date=None,
+    notes: str = '',
+) -> tuple[Container, str | None]:
+    """Bind a chemical/item, lab, quantity, and metadata to a pre-printed unassigned QR container."""
+    container = Container.objects.select_for_update().get(pk=container_id)
+    if container.status != Container.STATUS_UNASSIGNED:
+        raise ValidationError(f'Container "{container.container_code}" is already assigned (status: {container.status}).')
+    qty = Decimal(initial_quantity)
+    if qty <= 0:
+        raise ValidationError('Initial quantity must be greater than zero.')
+    compat = check_storage_compatibility(item, location)
+    preserved_code = container.container_code
+    preserved_qr = container.qr_token
+    preserved_custom_qr = container.custom_qr_url
+
+    container.item = item
+    container.lab = lab
+    container.location = location
+    container.supplier = supplier
+    container.lot_number = (lot_number or '').strip()
+    container.manufacturer_sku = (manufacturer_sku or '').strip()
+    container.initial_quantity = qty
+    container.current_quantity = qty
+    container.unit = (unit or '').strip()
+    container.received_date = received_date or timezone.localdate()
+    container.expiry_date = expiry_date
+    container.status = Container.STATUS_ACTIVE
+    container.notes = (notes or '').strip()
+    container.container_code = preserved_code
+    container.qr_token = preserved_qr
+    container.custom_qr_url = preserved_custom_qr
+    container.full_clean()
+    container.save()
+
+    LedgerEntry.objects.create(
+        container=container,
+        entry_type=LedgerEntry.ENTRY_RECEIVE,
+        delta_quantity=qty,
+        before_quantity=Decimal('0'),
+        after_quantity=qty,
+        unit=container.unit,
+        actor=actor,
+        source_reference='assign_preprinted',
+        note=container.notes or f'Linked chemical {item.name} to pre-printed QR {preserved_code}',
+    )
+    return container, compat.get('warning')
+
+
+@transaction.atomic
 def apply_container_delta(
     *,
     container_id: int,
@@ -139,6 +235,8 @@ def apply_container_delta(
 ) -> Container:
     """Atomically lock container row, apply signed delta, update status, and append LedgerEntry."""
     container = Container.objects.select_for_update().select_related('item').get(pk=container_id)
+    if container.status == Container.STATUS_UNASSIGNED:
+        raise ValidationError('Cannot modify stock of an unassigned pre-printed QR container. Assign a chemical first.')
     if container.status == Container.STATUS_DISPOSED:
         raise ValidationError('Cannot modify stock of a disposed container.')
     if container.status == Container.STATUS_QUARANTINED and not allow_if_quarantined:
@@ -194,6 +292,8 @@ def adjust_container_stock(*, container_id: int, new_quantity: Decimal, actor, n
 @transaction.atomic
 def transfer_container(*, container_id: int, target_location, actor, note: str = '') -> tuple[Container, str | None]:
     container = Container.objects.select_for_update().select_related('item', 'location', 'lab').get(pk=container_id)
+    if container.status == Container.STATUS_UNASSIGNED or not container.item_id:
+        raise ValidationError('Assign a chemical to this pre-printed container before transferring locations.')
     compat = check_storage_compatibility(container.item, target_location)
     old_loc = str(container.location) if container.location else 'Unassigned'
     container.lab = target_location.lab

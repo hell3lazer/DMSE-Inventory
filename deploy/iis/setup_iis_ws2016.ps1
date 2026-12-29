@@ -235,7 +235,7 @@ if (Test-Path $pythonExe) {
 
 $pgDump = Join-Path $PgBinDir "pg_dump.exe"
 if (Test-Path $pgDump) {
-    $backupCmd = "powershell.exe -NoProfile -ExecutionPolicy Bypass -Command `"& '$pgDump' -h 127.0.0.1 -U dmse_app -Fc dmse_inventory -f '$BackupDir\dmse_`$(Get-Date -Format yyyyMMdd).dump'`""
+    $backupCmd = "powershell.exe -NoProfile -ExecutionPolicy Bypass -Command `"& '$pgDump' -h 127.0.0.1 -U dmse_app -Fc -f '$BackupDir\dmse_`$(Get-Date -Format yyyyMMdd).dump' dmse_inventory`""
     $bakAction = New-ScheduledTaskAction -Execute "cmd.exe" -Argument "/c $backupCmd"
     $bakTrigger = New-ScheduledTaskTrigger -Daily -At "02:00AM"
     $bakPrincipal = New-ScheduledTaskPrincipal -UserId "SYSTEM" -LogonType ServiceAccount -RunLevel Highest

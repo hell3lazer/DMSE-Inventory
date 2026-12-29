@@ -29,6 +29,17 @@ LABEL_PRESETS = {
         'gap_x_mm': 4.0,
         'gap_y_mm': 2.5,
     },
+    # High-density 4x10 sheet (40 labels per A4 sheet) for small vials and reagent bottles
+    'a4_4x10': {
+        'cols': 4,
+        'rows': 10,
+        'label_w_mm': 48.5,
+        'label_h_mm': 25.4,
+        'margin_left_mm': 8.0,
+        'margin_top_mm': 21.5,
+        'gap_x_mm': 0.0,
+        'gap_y_mm': 0.0,
+    },
 }
 
 
@@ -87,7 +98,7 @@ def render_container_labels_pdf(
 ) -> bytes:
     """
     Render an A4 sticker-sheet PDF of bottle QR labels.
-    The container_code is displayed bold and centered directly above the QR code.
+    Each label strictly contains ONLY the bold container_code centered directly above the QR code.
     """
     cfg = LABEL_PRESETS.get(preset, LABEL_PRESETS['avery_l7160'])
     cols = cfg['cols']
@@ -125,45 +136,33 @@ def render_container_labels_pdf(
             c.roundRect(x, y, label_w, label_h, 1.5 * mm)
             c.restoreState()
 
-        # QR block with bold container_code printed directly ABOVE the QR square
-        is_large = preset != 'avery_l7160'
-        qr_size = 31 * mm if is_large else 22.5 * mm
-        qr_x = x + 2.8 * mm
-        qr_y = y + (4.5 * mm if is_large else 3.2 * mm)
+        # Strictly render ONLY the bold container_code centered directly above the QR square
+        if preset == 'a4_2x5':
+            code_font_size = 11.5
+            text_gap = 2.6 * mm
+            pad_v = 3.5 * mm
+        elif preset == 'a4_4x10':
+            code_font_size = 7.2
+            text_gap = 1.4 * mm
+            pad_v = 1.8 * mm
+        else:  # avery_l7160
+            code_font_size = 9.0
+            text_gap = 2.0 * mm
+            pad_v = 2.6 * mm
 
-        code_font_size = 9.0 if is_large else 7.2
+        max_qr_h = label_h - (2 * pad_v) - code_font_size - text_gap
+        max_qr_w = label_w - (2 * pad_v)
+        qr_size = max(12 * mm, min(max_qr_h, max_qr_w))
+        block_h = qr_size + text_gap + code_font_size
+        block_bottom = y + (label_h - block_h) / 2.0
+
+        qr_x = x + (label_w - qr_size) / 2.0
+        qr_y = block_bottom
+        code_y = qr_y + qr_size + text_gap
+
         c.setFont('Helvetica-Bold', code_font_size)
-        c.drawCentredString(qr_x + qr_size / 2.0, qr_y + qr_size + 1.8 * mm, container.container_code)
+        c.drawCentredString(x + label_w / 2.0, code_y, container.container_code)
         _draw_qr_matrix(c, build_qr_url(container, request=request), qr_x, qr_y, qr_size)
-
-        text_x = qr_x + qr_size + 3.0 * mm
-        max_chars = 28 if is_large else 20
-
-        c.setFont('Helvetica-Bold', 9.0 if is_large else 7.6)
-        c.drawString(text_x, y_top - (9.5 * mm if is_large else 8.0 * mm), container.item.name[:max_chars])
-
-        c.setFont('Helvetica', 8.0 if is_large else 6.6)
-        c.drawString(text_x, y_top - (15.0 * mm if is_large else 12.6 * mm), f'Lab: {container.lab.code}')
-
-        if container.location:
-            c.drawString(text_x, y_top - (20.0 * mm if is_large else 16.8 * mm), f'Loc: {container.location.code[:max_chars]}')
-            exp_y = y_top - (25.0 * mm if is_large else 21.0 * mm)
-        else:
-            exp_y = y_top - (20.0 * mm if is_large else 16.8 * mm)
-
-        exp_str = container.expiry_date.isoformat() if container.expiry_date else 'No expiry'
-        c.drawString(text_x, exp_y, f'Exp: {exp_str}')
-
-        profile = getattr(container.item, 'chemical_profile', None)
-        if profile:
-            ghs = ', '.join(profile.ghs_pictograms[:3]) if profile.ghs_pictograms else profile.hazard_level
-            c.drawString(text_x, exp_y - (5.0 * mm if is_large else 4.2 * mm), f'GHS: {ghs[:max_chars]}')
-            if profile.is_controlled:
-                c.setFont('Helvetica-Bold', 7.2 if is_large else 6.0)
-                c.drawString(text_x, exp_y - (10.0 * mm if is_large else 8.4 * mm), 'CONTROLLED')
-
-        c.setFont('Helvetica', 7.2 if is_large else 6.0)
-        c.drawString(text_x, y + (4.2 * mm if is_large else 3.0 * mm), f'{container.initial_quantity:g} {container.unit}')
 
     c.save()
     return buffer.getvalue()

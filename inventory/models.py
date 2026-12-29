@@ -1,3 +1,4 @@
+import re
 import secrets
 from decimal import Decimal
 
@@ -10,6 +11,53 @@ from simple_history.models import HistoricalRecords
 
 def generate_qr_token() -> str:
     return secrets.token_urlsafe(18)
+
+
+def _next_numeric_suffix(existing_values, prefix: str) -> int:
+    pattern = re.compile(rf'^{re.escape(prefix)}-(\d+)$', re.IGNORECASE)
+    max_num = 0
+    for val in existing_values:
+        if not val:
+            continue
+        m = pattern.match(str(val).strip())
+        if m:
+            num = int(m.group(1))
+            if num > max_num:
+                max_num = num
+    return max_num + 1
+
+
+def allocate_next_item_sku(item_type: str, *, reserved: set[str] | None = None) -> str:
+    prefix = {
+        Item.TYPE_CHEMICAL: 'CHEM',
+        Item.TYPE_GLASSWARE: 'GLAS',
+        Item.TYPE_EQUIPMENT: 'EQUP',
+        Item.TYPE_CONSUMABLE: 'CONS',
+    }.get(item_type, 'ITEM')
+    existing = Item.objects.filter(sku__istartswith=f'{prefix}-').values_list('sku', flat=True)
+    num = _next_numeric_suffix(existing, prefix)
+    reserved_lower = {s.lower() for s in (reserved or set())}
+    while True:
+        candidate = f'{prefix}-{num:05d}'
+        if candidate.lower() not in reserved_lower and not Item.objects.filter(sku__iexact=candidate).exists():
+            return candidate
+        num += 1
+
+
+def allocate_next_container_code(prefix: str = 'DMSE-CH', *, reserved: set[str] | None = None) -> str:
+    existing_codes = list(Container.objects.filter(container_code__istartswith=f'{prefix}-').values_list('container_code', flat=True))
+    existing_tokens = list(Container.objects.filter(qr_token__istartswith=f'{prefix}-').values_list('qr_token', flat=True))
+    num = _next_numeric_suffix(existing_codes + existing_tokens, prefix)
+    reserved_lower = {s.lower() for s in (reserved or set())}
+    while True:
+        candidate = f'{prefix}-{num:06d}'
+        if (
+            candidate.lower() not in reserved_lower
+            and not Container.objects.filter(container_code__iexact=candidate).exists()
+            and not Container.objects.filter(qr_token__iexact=candidate).exists()
+        ):
+            return candidate
+        num += 1
 
 
 class StorageGroup(models.Model):
@@ -127,16 +175,7 @@ class Item(models.Model):
 
     def save(self, *args, **kwargs):
         if not self.sku:
-            prefix = {
-                self.TYPE_CHEMICAL: 'CHEM',
-                self.TYPE_GLASSWARE: 'GLAS',
-                self.TYPE_EQUIPMENT: 'EQUP',
-                self.TYPE_CONSUMABLE: 'CONS',
-            }.get(self.item_type, 'ITEM')
-            super().save(*args, **kwargs)
-            self.sku = f'{prefix}-{self.pk:05d}'
-            Item.objects.filter(pk=self.pk).update(sku=self.sku)
-            return
+            self.sku = allocate_next_item_sku(self.item_type)
         super().save(*args, **kwargs)
 
     def __str__(self):
@@ -213,11 +252,13 @@ class ChemicalProfile(models.Model):
 class Container(models.Model):
     """Physical bottle, jar, cylinder, or tracked unit in a specific lab and location."""
 
+    STATUS_UNASSIGNED = 'unassigned'
     STATUS_ACTIVE = 'active'
     STATUS_QUARANTINED = 'quarantined'
     STATUS_EMPTY = 'empty'
     STATUS_DISPOSED = 'disposed'
     STATUS_CHOICES = [
+        (STATUS_UNASSIGNED, 'Unassigned (Pre-Printed QR)'),
         (STATUS_ACTIVE, 'Active'),
         (STATUS_QUARANTINED, 'Quarantined'),
         (STATUS_EMPTY, 'Empty'),
@@ -230,8 +271,20 @@ class Container(models.Model):
     qr_voided_at = models.DateTimeField(null=True, blank=True)
     custom_qr_url = models.CharField(max_length=500, blank=True, default='')
 
-    item = models.ForeignKey(Item, on_delete=models.PROTECT, related_name='containers')
-    lab = models.ForeignKey('labs.Lab', on_delete=models.PROTECT, related_name='containers')
+    item = models.ForeignKey(
+        Item,
+        on_delete=models.PROTECT,
+        related_name='containers',
+        null=True,
+        blank=True,
+    )
+    lab = models.ForeignKey(
+        'labs.Lab',
+        on_delete=models.PROTECT,
+        related_name='containers',
+        null=True,
+        blank=True,
+    )
     location = models.ForeignKey(
         'labs.Location',
         on_delete=models.PROTECT,
@@ -247,10 +300,10 @@ class Container(models.Model):
         related_name='containers',
     )
     lot_number = models.CharField(max_length=100, blank=True, default='')
-    catalog_number = models.CharField(max_length=100, blank=True, default='')
-    initial_quantity = models.DecimalField(max_digits=14, decimal_places=4)
-    current_quantity = models.DecimalField(max_digits=14, decimal_places=4)
-    unit = models.CharField(max_length=16)
+    manufacturer_sku = models.CharField(max_length=100, blank=True, default='', db_index=True)
+    initial_quantity = models.DecimalField(max_digits=14, decimal_places=4, default=Decimal('0'))
+    current_quantity = models.DecimalField(max_digits=14, decimal_places=4, default=Decimal('0'))
+    unit = models.CharField(max_length=16, blank=True, default='')
 
     received_date = models.DateField(default=timezone.localdate, null=True, blank=True)
     opened_date = models.DateField(null=True, blank=True)
@@ -273,33 +326,32 @@ class Container(models.Model):
         ordering = ['-created_at', 'container_code']
 
     def clean(self):
-        if self.location_id and self.location.lab_id != self.lab_id:
+        if self.location_id and not self.lab_id:
+            raise ValidationError('A lab must be assigned when a storage location is selected.')
+        if self.location_id and self.lab_id and self.location.lab_id != self.lab_id:
             raise ValidationError('Container location must belong to the same lab as the container.')
         if self.current_quantity < 0 or self.initial_quantity < 0:
             raise ValidationError('Container quantity cannot be negative.')
+        if self.status != self.STATUS_UNASSIGNED:
+            if not self.item_id:
+                raise ValidationError('Assigned containers must be linked to a chemical or catalogue item.')
+            if not self.lab_id:
+                raise ValidationError('Assigned containers must belong to a lab.')
+            if not (self.unit or '').strip():
+                raise ValidationError('Assigned containers must specify a unit.')
 
     def save(self, *args, **kwargs):
-        is_new = self.pk is None
         if not self.container_code:
-            prefix = 'DMSE-CH' if self.item.item_type == Item.TYPE_CHEMICAL else 'DMSE-LB'
-            if not self.qr_token:
-                self.qr_token = generate_qr_token()
-            super().save(*args, **kwargs)
-            code = f'{prefix}-{self.pk:06d}'
-            self.container_code = code
-            # Bind QR token to container_code for clean, permanent /q/<container_code> URLs
-            if not Container.objects.filter(qr_token=code).exclude(pk=self.pk).exists():
-                self.qr_token = code
-            Container.objects.filter(pk=self.pk).update(container_code=self.container_code, qr_token=self.qr_token)
-            return
-        if is_new and not Container.objects.filter(qr_token=self.container_code).exists():
+            if not self.item_id or self.item.item_type == Item.TYPE_CHEMICAL:
+                prefix = 'DMSE-CH'
+            else:
+                prefix = 'DMSE-LB'
+            self.container_code = allocate_next_container_code(prefix)
+        # Keep qr_token cleanly bound to container_code for permanent /q/<container_code> URLs
+        if not Container.objects.filter(qr_token=self.container_code).exclude(pk=self.pk).exists():
             self.qr_token = self.container_code
         elif not self.qr_token:
-            self.qr_token = (
-                self.container_code
-                if not Container.objects.filter(qr_token=self.container_code).exclude(pk=self.pk).exists()
-                else generate_qr_token()
-            )
+            self.qr_token = generate_qr_token()
         super().save(*args, **kwargs)
 
     @property
@@ -307,7 +359,8 @@ class Container(models.Model):
         return bool(self.expiry_date and self.expiry_date < timezone.localdate())
 
     def __str__(self):
-        return f'{self.container_code} ({self.item.name})'
+        item_label = self.item.name if self.item_id else 'Unassigned QR'
+        return f'{self.container_code} ({item_label})'
 
 
 class LedgerEntry(models.Model):

@@ -237,6 +237,57 @@ body.body--dark .dmse-section-heading {
   font-weight: 700;
 }
 
+.dmse-schema-section {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: rgba(19, 17, 57, 0.015);
+  margin-bottom: 10px;
+}
+
+body.body--dark .dmse-schema-section {
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.dmse-schema-section-required {
+  border-left: 3px solid var(--accent);
+}
+
+.dmse-schema-section-optional {
+  border-left: 3px solid #94a3b8;
+}
+
+.dmse-schema-section-auto {
+  border-left: 3px solid var(--brand);
+}
+
+.dmse-schema-title {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  margin-bottom: 8px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dmse-schema-title-required {
+  color: var(--accent);
+}
+
+.dmse-schema-title-optional {
+  color: var(--muted);
+}
+
+.dmse-schema-title-auto {
+  color: var(--brand);
+}
+
+body.body--dark .dmse-schema-title-auto {
+  color: #c7d2fe;
+}
+
 @keyframes dmseFadeInUp {
   from {
     opacity: 0;

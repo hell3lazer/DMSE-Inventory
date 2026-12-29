@@ -4,10 +4,28 @@
       <div>
         <div class="text-h5 dmse-section-heading">Containers & Stock</div>
         <div class="text-caption q-mt-xs" style="color: var(--muted)">
-          Manage physical chemical bottles, live whereabouts, and permanent container-bound QR labels.
+          Manage physical chemical bottles, pre-printed unassigned QR stickers, live whereabouts, and manufacturer SKUs.
         </div>
       </div>
       <div class="row q-gutter-sm items-center">
+        <q-select
+          v-model="statusFilter"
+          :options="[
+            { label: 'All Statuses', value: null },
+            { label: 'Active', value: 'active' },
+            { label: 'Unassigned QR', value: 'unassigned' },
+            { label: 'Quarantined', value: 'quarantined' },
+            { label: 'Empty', value: 'empty' },
+            { label: 'Disposed', value: 'disposed' }
+          ]"
+          emit-value
+          map-options
+          dense
+          outlined
+          label="Status"
+          style="min-width: 140px"
+          @update:model-value="loadContainers"
+        />
         <q-select
           v-model="labFilter"
           :options="labs"
@@ -19,10 +37,10 @@
           dense
           outlined
           label="Lab"
-          style="min-width: 120px"
+          style="min-width: 115px"
           @update:model-value="loadContainers"
         />
-        <q-input v-model="search" dense outlined clearable placeholder="Search code, chemical, CAS..." debounce="300" @update:model-value="loadContainers" />
+        <q-input v-model="search" dense outlined clearable placeholder="Search code, chemical, CAS, mfr SKU..." debounce="300" @update:model-value="loadContainers" />
         <VisualizerSortBar :options="sortOptions" v-model:sort-by="pagination.sortBy" v-model:descending="pagination.descending" />
         <q-btn v-if="auth.canReviewLogs" class="dmse-gradient-btn" icon="add" label="Receive Bottle" @click="openReceive" />
         <q-btn
@@ -60,20 +78,31 @@
           <router-link :to="`/q/${props.row.container_code}`" class="text-primary text-weight-bold">
             {{ props.row.container_code }}
           </router-link>
-          <div class="text-caption" style="color: var(--muted)">{{ props.row.item_name }}</div>
+          <div v-if="props.row.status === 'unassigned'" class="q-mt-xs">
+            <q-badge color="secondary" outline>UNASSIGNED QR</q-badge>
+          </div>
+          <template v-else>
+            <div class="text-caption" style="color: var(--muted)">{{ props.row.item_name }}</div>
+            <div v-if="props.row.manufacturer_sku" class="text-caption text-grey-7">
+              Mfr SKU: <code>{{ props.row.manufacturer_sku }}</code>
+            </div>
+          </template>
         </q-td>
       </template>
 
       <template v-slot:body-cell-whereabouts="props">
         <q-td :props="props">
-          <template v-if="props.row.active_checkout">
+          <span v-if="props.row.status === 'unassigned'" class="text-grey-6">
+            {{ props.row.lab_code ? `${props.row.lab_code} · Awaiting chemical` : 'Awaiting assignment' }}
+          </span>
+          <template v-else-if="props.row.active_checkout">
             <q-badge :color="props.row.active_checkout.is_overdue ? 'negative' : 'warning'" text-color="black">
               {{ props.row.active_checkout.removal_scope === 'out_of_lab' ? 'Out of Lab' : 'Off-Shelf' }}
               <template v-if="!auth.isGuest && props.row.active_checkout.username !== 'redacted'">: {{ props.row.active_checkout.username }}</template>
             </q-badge>
             <div class="text-caption" style="color: var(--muted)">{{ props.row.active_checkout.destination_room }} · {{ props.row.active_checkout.keeping_spot }}</div>
           </template>
-          <span v-else class="text-grey-7">{{ props.row.lab_code }} · {{ props.row.location_name || 'Unassigned' }}</span>
+          <span v-else class="text-grey-7">{{ props.row.lab_code }} · {{ props.row.location_name || '—' }}</span>
         </q-td>
       </template>
 
@@ -86,29 +115,61 @@
       <template v-slot:body-cell-actions="props">
         <q-td :props="props" class="q-gutter-xs no-wrap">
           <q-btn size="sm" flat round dense color="primary" icon="qr_code_2" title="View / Print QR" @click="openQrPreview(props.row)" />
-          <q-btn v-if="auth.canReviewLogs" size="sm" flat round dense icon="edit" title="Edit Details" @click="openEdit(props.row)" />
-          <q-btn v-if="auth.canReviewLogs" size="sm" flat round dense icon="drive_file_move" title="Move" @click="openTransfer(props.row)" />
-          <q-btn v-if="auth.canAdjustOrImport" size="sm" flat round dense icon="tune" title="Adjust Stock" @click="openAdjust(props.row)" />
+          <q-btn
+            v-if="auth.canReviewLogs && props.row.status === 'unassigned'"
+            size="sm"
+            dense
+            color="secondary"
+            icon="link"
+            label="Assign"
+            class="q-px-xs"
+            @click="openAssign(props.row)"
+          />
+          <template v-else>
+            <q-btn v-if="auth.canReviewLogs" size="sm" flat round dense icon="edit" title="Edit Details" @click="openEdit(props.row)" />
+            <q-btn v-if="auth.canReviewLogs" size="sm" flat round dense icon="drive_file_move" title="Move" @click="openTransfer(props.row)" />
+            <q-btn v-if="auth.canAdjustOrImport" size="sm" flat round dense icon="tune" title="Adjust Stock" @click="openAdjust(props.row)" />
+          </template>
           <q-btn v-if="auth.isSysAdmin || auth.isChemist" size="sm" flat round dense color="negative" icon="delete_outline" title="Delete Container" @click="deleteContainer(props.row)" />
         </q-td>
       </template>
     </q-table>
 
-    <!-- Receive Dialog -->
+    <!-- Receive Bottle Dialog -->
     <q-dialog v-model="receiveDialog">
-      <q-card class="dmse-card" style="width: 100%; max-width: 440px">
+      <q-card class="dmse-card" style="width: 100%; max-width: 500px">
         <q-card-section class="text-h6 text-weight-bold">Receive New Bottle / Container</q-card-section>
-        <q-card-section class="q-gutter-sm">
-          <q-input v-model="recv.container_code" outlined dense label="Container Code (auto-generated if blank)" />
-          <q-select v-model="recv.item" :options="items" option-value="id" option-label="name" emit-value map-options outlined dense label="Chemical / Item *" />
-          <q-select v-model="recv.lab" :options="labs" option-value="id" option-label="code" emit-value map-options outlined dense label="Lab *" />
-          <q-select v-model="recv.location" :options="filteredLocations(recv.lab)" option-value="id" option-label="name" emit-value map-options outlined dense label="Storage Location" clearable />
-          <div class="row q-col-gutter-sm">
-            <q-input v-model="recv.initial_quantity" type="number" step="any" outlined dense label="Quantity *" class="col-7" />
-            <q-input v-model="recv.unit" outlined dense label="Unit *" class="col-5" />
+        <q-card-section class="scroll" style="max-height: 72vh">
+          <div class="dmse-schema-section dmse-schema-section-required">
+            <div class="dmse-schema-title dmse-schema-title-required">Required Parameters *</div>
+            <div class="q-gutter-y-sm">
+              <q-select v-model="recv.item" :options="items" option-value="id" option-label="name" emit-value map-options outlined dense label="Chemical / Item *" />
+              <q-select v-model="recv.lab" :options="labs" option-value="id" option-label="code" emit-value map-options outlined dense label="Lab *" />
+              <div class="row q-col-gutter-sm">
+                <q-input v-model="recv.initial_quantity" type="number" step="any" min="0.0001" outlined dense label="Initial Quantity *" class="col-7" />
+                <q-input v-model="recv.unit" outlined dense label="Unit *" class="col-5" />
+              </div>
+            </div>
           </div>
-          <q-input v-model="recv.lot_number" outlined dense label="Lot Number" />
-          <q-input v-model="recv.expiry_date" type="date" outlined dense label="Expiry Date" stack-label />
+
+          <div class="dmse-schema-section dmse-schema-section-auto">
+            <div class="dmse-schema-title dmse-schema-title-auto">Auto-Generated (Optional Override)</div>
+            <q-input v-model="recv.container_code" outlined dense label="Container Code (auto-generated if blank)" />
+          </div>
+
+          <div class="dmse-schema-section dmse-schema-section-optional">
+            <div class="dmse-schema-title dmse-schema-title-optional">Optional Details</div>
+            <div class="q-gutter-y-sm">
+              <q-select v-model="recv.location" :options="filteredLocations(recv.lab)" option-value="id" option-label="name" emit-value map-options outlined dense label="Storage Location" clearable />
+              <q-select v-model="recv.supplier" :options="suppliers" option-value="id" option-label="name" emit-value map-options outlined dense label="Supplier" clearable />
+              <div class="row q-col-gutter-sm">
+                <q-input v-model="recv.lot_number" outlined dense label="Lot Number" class="col-6" />
+                <q-input v-model="recv.manufacturer_sku" outlined dense label="Manufacturer SKU" class="col-6" />
+              </div>
+              <q-input v-model="recv.expiry_date" type="date" outlined dense label="Expiry Date" stack-label />
+              <q-input v-model="recv.notes" type="textarea" rows="2" outlined dense label="Notes" />
+            </div>
+          </div>
         </q-card-section>
         <q-card-actions align="right">
           <q-btn flat label="Cancel" v-close-popup />
@@ -117,26 +178,74 @@
       </q-card>
     </q-dialog>
 
-    <!-- Edit Container Metadata Dialog (Preserves container_code & QR) -->
+    <!-- Assign Chemical to Pre-Printed Unassigned QR Dialog -->
+    <q-dialog v-model="assignDialog">
+      <q-card class="dmse-card" style="width: 100%; max-width: 500px">
+        <q-card-section>
+          <div class="text-h6 text-weight-bold">Assign Chemical to {{ assignTarget?.container_code }}</div>
+          <div class="text-caption" style="color: var(--muted)">Links this pre-printed QR sticker to a real bottle and records its initial receipt in the ledger.</div>
+        </q-card-section>
+        <q-card-section class="scroll" style="max-height: 72vh">
+          <div class="dmse-schema-section dmse-schema-section-required">
+            <div class="dmse-schema-title dmse-schema-title-required">Required Parameters *</div>
+            <div class="q-gutter-y-sm">
+              <q-select v-model="assignForm.item" :options="items" option-value="id" option-label="name" emit-value map-options outlined dense label="Chemical / Item *" />
+              <q-select v-model="assignForm.lab" :options="labs" option-value="id" option-label="code" emit-value map-options outlined dense label="Lab *" />
+              <div class="row q-col-gutter-sm">
+                <q-input v-model="assignForm.initial_quantity" type="number" step="any" min="0.0001" outlined dense label="Initial Quantity *" class="col-7" />
+                <q-input v-model="assignForm.unit" outlined dense label="Unit *" class="col-5" />
+              </div>
+            </div>
+          </div>
+
+          <div class="dmse-schema-section dmse-schema-section-optional">
+            <div class="dmse-schema-title dmse-schema-title-optional">Optional Details</div>
+            <div class="q-gutter-y-sm">
+              <q-select v-model="assignForm.location" :options="filteredLocations(assignForm.lab)" option-value="id" option-label="name" emit-value map-options outlined dense label="Storage Location" clearable />
+              <q-select v-model="assignForm.supplier" :options="suppliers" option-value="id" option-label="name" emit-value map-options outlined dense label="Supplier" clearable />
+              <div class="row q-col-gutter-sm">
+                <q-input v-model="assignForm.lot_number" outlined dense label="Lot Number" class="col-6" />
+                <q-input v-model="assignForm.manufacturer_sku" outlined dense label="Manufacturer SKU" class="col-6" />
+              </div>
+              <q-input v-model="assignForm.expiry_date" type="date" outlined dense label="Expiry Date" stack-label />
+              <q-input v-model="assignForm.notes" type="textarea" rows="2" outlined dense label="Notes" />
+            </div>
+          </div>
+        </q-card-section>
+        <q-card-actions align="right">
+          <q-btn flat label="Cancel" v-close-popup />
+          <q-btn class="dmse-gradient-btn" label="Link & Activate" @click="submitAssign" />
+        </q-card-actions>
+      </q-card>
+    </q-dialog>
+
+    <!-- Edit Container Metadata Dialog -->
     <q-dialog v-model="editDialog">
-      <q-card class="dmse-card" style="width: 100%; max-width: 440px">
+      <q-card class="dmse-card" style="width: 100%; max-width: 480px">
         <q-card-section>
           <div class="text-h6 text-weight-bold">Edit {{ editTarget?.container_code }}</div>
           <div class="text-caption" style="color: var(--muted)">Container code and QR binding are preserved across edits.</div>
         </q-card-section>
-        <q-card-section class="q-gutter-sm">
-          <q-select v-model="editForm.location" :options="filteredLocations(editTarget?.lab)" option-value="id" option-label="name" emit-value map-options outlined dense label="Storage Location" clearable />
-          <q-select v-model="editForm.supplier" :options="suppliers" option-value="id" option-label="name" emit-value map-options outlined dense label="Supplier" clearable />
-          <div class="row q-col-gutter-sm">
-            <q-input v-model="editForm.lot_number" outlined dense label="Lot Number" class="col-6" />
-            <q-input v-model="editForm.catalog_number" outlined dense label="Catalog #" class="col-6" />
+        <q-card-section>
+          <div class="dmse-schema-section dmse-schema-section-required">
+            <div class="dmse-schema-title dmse-schema-title-required">Required *</div>
+            <q-select v-model="editForm.status" :options="['active', 'quarantined', 'empty', 'disposed']" outlined dense label="Status *" />
           </div>
-          <div class="row q-col-gutter-sm">
-            <q-input v-model="editForm.expiry_date" type="date" outlined dense label="Expiry Date" stack-label class="col-6" />
-            <q-select v-model="editForm.status" :options="['active', 'quarantined', 'empty', 'disposed']" outlined dense label="Status" class="col-6" />
+
+          <div class="dmse-schema-section dmse-schema-section-optional">
+            <div class="dmse-schema-title dmse-schema-title-optional">Optional Details</div>
+            <div class="q-gutter-y-sm">
+              <q-select v-model="editForm.location" :options="filteredLocations(editTarget?.lab)" option-value="id" option-label="name" emit-value map-options outlined dense label="Storage Location" clearable />
+              <q-select v-model="editForm.supplier" :options="suppliers" option-value="id" option-label="name" emit-value map-options outlined dense label="Supplier" clearable />
+              <div class="row q-col-gutter-sm">
+                <q-input v-model="editForm.lot_number" outlined dense label="Lot Number" class="col-6" />
+                <q-input v-model="editForm.manufacturer_sku" outlined dense label="Manufacturer SKU" class="col-6" />
+              </div>
+              <q-input v-model="editForm.expiry_date" type="date" outlined dense label="Expiry Date" stack-label />
+              <q-input v-model="editForm.custom_qr_url" outlined dense label="Custom QR URL Override" />
+              <q-input v-model="editForm.notes" type="textarea" rows="2" outlined dense label="Notes" />
+            </div>
           </div>
-          <q-input v-model="editForm.custom_qr_url" outlined dense label="Custom QR URL (optional override)" />
-          <q-input v-model="editForm.notes" type="textarea" rows="2" outlined dense label="Notes" />
         </q-card-section>
         <q-card-actions align="right">
           <q-btn flat label="Cancel" v-close-popup />
@@ -147,9 +256,24 @@
 
     <q-dialog v-model="printDialog">
       <q-card class="dmse-card" style="min-width: 340px">
-        <q-card-section class="text-h6 text-weight-bold">Print A4 QR Sticker Sheet</q-card-section>
+        <q-card-section>
+          <div class="text-h6 text-weight-bold">Print A4 QR Sticker Sheet</div>
+          <div class="text-caption" style="color: var(--muted)">Labels print only the container code centered above the QR code.</div>
+        </q-card-section>
         <q-card-section class="q-gutter-sm">
-          <q-select v-model="printPreset" :options="[{label:'Avery L7160 (3×7 = 21/sheet)', value:'avery_l7160'}, {label:'Large Labels (2×5 = 10/sheet)', value:'a4_2x5'}]" emit-value map-options outlined dense label="Sheet Layout" />
+          <q-select
+            v-model="printPreset"
+            :options="[
+              { label: 'Avery L7160 (3×7 = 21/sheet)', value: 'avery_l7160' },
+              { label: 'High-Density Small (4×10 = 40/sheet)', value: 'a4_4x10' },
+              { label: 'Large Labels (2×5 = 10/sheet)', value: 'a4_2x5' }
+            ]"
+            emit-value
+            map-options
+            outlined
+            dense
+            label="Sheet Layout"
+          />
           <q-input v-model.number="printOffset" type="number" min="0" outlined dense label="Skip Already-Used Labels (Offset)" />
         </q-card-section>
         <q-card-actions align="right">
@@ -163,7 +287,7 @@
       <q-card class="dmse-card" style="min-width: 340px">
         <q-card-section class="text-h6 text-weight-bold">Move {{ activeRow?.container_code }}</q-card-section>
         <q-card-section>
-          <q-select v-model="targetLocation" :options="locations" option-value="id" :option-label="(l) => `${l.lab_code} / ${l.name}`" emit-value map-options outlined dense label="Target Location" />
+          <q-select v-model="targetLocation" :options="locations" option-value="id" :option-label="(l) => `${l.lab_code} / ${l.name}`" emit-value map-options outlined dense label="Target Location *" />
         </q-card-section>
         <q-card-actions align="right">
           <q-btn flat label="Cancel" v-close-popup />
@@ -192,6 +316,7 @@ const selected = ref([])
 const loading = ref(false)
 const search = ref('')
 const labFilter = ref(null)
+const statusFilter = ref(null)
 
 const items = ref([])
 const labs = ref([])
@@ -199,11 +324,24 @@ const locations = ref([])
 const suppliers = ref([])
 
 const receiveDialog = ref(false)
-const recv = ref({ container_code: '', item: null, lab: null, location: null, initial_quantity: '', unit: 'mL', lot_number: '', expiry_date: '' })
+const recv = ref({
+  container_code: '', item: null, lab: null, location: null, supplier: null,
+  initial_quantity: '', unit: 'mL', lot_number: '', manufacturer_sku: '', expiry_date: '', notes: ''
+})
+
+const assignDialog = ref(false)
+const assignTarget = ref(null)
+const assignForm = ref({
+  item: null, lab: null, location: null, supplier: null,
+  initial_quantity: '', unit: 'mL', lot_number: '', manufacturer_sku: '', expiry_date: '', notes: ''
+})
 
 const editDialog = ref(false)
 const editTarget = ref(null)
-const editForm = ref({ location: null, supplier: null, lot_number: '', catalog_number: '', expiry_date: '', status: 'active', custom_qr_url: '', notes: '' })
+const editForm = ref({
+  location: null, supplier: null, lot_number: '', manufacturer_sku: '',
+  expiry_date: '', status: 'active', custom_qr_url: '', notes: ''
+})
 
 const printDialog = ref(false)
 const printPreset = ref('avery_l7160')
@@ -221,6 +359,7 @@ const sortOptions = [
   { label: 'Container Code', value: 'container_code' },
   { label: 'Chemical Name', value: 'item_name' },
   { label: 'Lab', value: 'lab_code' },
+  { label: 'Manufacturer SKU', value: 'manufacturer_sku' },
   { label: 'Balance', value: 'qty' },
   { label: 'Expiry', value: 'expiry_date' },
   { label: 'Status', value: 'status' }
@@ -228,15 +367,15 @@ const sortOptions = [
 
 const columns = [
   { name: 'container_code', label: 'Bottle / Chemical', field: 'container_code', align: 'left', sortable: true },
-  { name: 'whereabouts', label: 'Location / Whereabouts', field: (r) => `${r.lab_code} ${r.location_name || ''}`, align: 'left', sortable: true },
-  { name: 'qty', label: 'Balance', field: (r) => Number(r.current_quantity), format: (v, r) => `${v} ${r.unit}`, align: 'right', sortable: true },
+  { name: 'whereabouts', label: 'Location / Whereabouts', field: (r) => `${r.lab_code || ''} ${r.location_name || ''}`, align: 'left', sortable: true },
+  { name: 'qty', label: 'Balance', field: (r) => Number(r.current_quantity), format: (v, r) => (r.status === 'unassigned' ? '—' : `${v} ${r.unit}`), align: 'right', sortable: true },
   { name: 'expiry_date', label: 'Expiry', field: (r) => r.expiry_date || '—', align: 'left', sortable: true },
   { name: 'status', label: 'Status', field: 'status', align: 'center', sortable: true },
   { name: 'actions', label: 'Actions', align: 'center' }
 ]
 
 function statusColor(s) {
-  return { active: 'positive', empty: 'grey', quarantined: 'warning', disposed: 'negative' }[s] || 'primary'
+  return { unassigned: 'secondary', active: 'positive', empty: 'grey', quarantined: 'warning', disposed: 'negative' }[s] || 'primary'
 }
 
 function filteredLocations(labId) {
@@ -247,7 +386,12 @@ async function loadContainers() {
   loading.value = true
   try {
     const { data } = await api.get('/containers/', {
-      params: { search: search.value || undefined, lab: labFilter.value || undefined, page_size: 200 }
+      params: {
+        search: search.value || undefined,
+        lab: labFilter.value || undefined,
+        status: statusFilter.value || undefined,
+        page_size: 200
+      }
     })
     containers.value = data.results || data
   } finally {
@@ -271,8 +415,37 @@ async function loadLookups() {
 }
 
 function openReceive() {
-  recv.value = { container_code: '', item: null, lab: null, location: null, initial_quantity: '', unit: 'mL', lot_number: '', expiry_date: '' }
+  recv.value = {
+    container_code: '', item: null, lab: null, location: null, supplier: null,
+    initial_quantity: '', unit: 'mL', lot_number: '', manufacturer_sku: '', expiry_date: '', notes: ''
+  }
   receiveDialog.value = true
+}
+
+function openAssign(row) {
+  assignTarget.value = row
+  assignForm.value = {
+    item: null, lab: row.lab || null, location: null, supplier: null,
+    initial_quantity: '', unit: 'mL', lot_number: '', manufacturer_sku: row.manufacturer_sku || '',
+    expiry_date: '', notes: ''
+  }
+  assignDialog.value = true
+}
+
+async function submitAssign() {
+  try {
+    const payload = { ...assignForm.value }
+    if (!payload.expiry_date) delete payload.expiry_date
+    const { data } = await api.post(`/containers/${assignTarget.value.id}/assign/`, payload)
+    assignDialog.value = false
+    $q.notify({
+      type: data.storage_warning ? 'warning' : 'positive',
+      message: data.storage_warning || `Linked ${data.item_name} to ${data.container_code}.`
+    })
+    loadContainers()
+  } catch (err) {
+    $q.notify({ type: 'negative', message: extractErrorMessage(err) })
+  }
 }
 
 function openEdit(row) {
@@ -281,7 +454,7 @@ function openEdit(row) {
     location: row.location,
     supplier: row.supplier,
     lot_number: row.lot_number || '',
-    catalog_number: row.catalog_number || '',
+    manufacturer_sku: row.manufacturer_sku || '',
     expiry_date: row.expiry_date || '',
     status: row.status,
     custom_qr_url: row.custom_qr_url || '',

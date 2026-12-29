@@ -100,10 +100,14 @@ class OversightDashboardView(APIView):
             })
 
         now_ts = timezone.now()
+        unassigned_qs = Container.objects.filter(status=Container.STATUS_UNASSIGNED)
+        if lab_ids is not None:
+            unassigned_qs = unassigned_qs.filter(Q(lab_id__in=lab_ids) | Q(lab__isnull=True))
         return Response({
             'kpis': {
                 'total_items': Item.objects.filter(is_active=True).count(),
                 'active_containers': containers.filter(status=Container.STATUS_ACTIVE).count(),
+                'unassigned_containers': unassigned_qs.count(),
                 'controlled_containers': containers.filter(item__chemical_profile__is_controlled=True).count(),
                 'low_stock_count': len(alerts['low_stock_items']),
                 'expiring_90d_count': len(alerts['expiring_containers']),
@@ -133,13 +137,13 @@ class InventoryExportView(APIView):
 
         rows = []
         for c in qs:
-            prof = getattr(c.item, 'chemical_profile', None)
+            prof = getattr(c.item, 'chemical_profile', None) if c.item_id else None
             rows.append({
                 'container_code': c.container_code,
-                'lab_code': c.lab.code,
+                'lab_code': c.lab.code if c.lab_id else '',
                 'location': c.location.code if c.location else '',
-                'item_name': c.item.name,
-                'item_type': c.item.item_type,
+                'item_name': c.item.name if c.item_id else 'Unassigned QR',
+                'item_type': c.item.item_type if c.item_id else '',
                 'cas_number': prof.cas_number if prof else '',
                 'is_controlled': 'Yes' if (prof and prof.is_controlled) else 'No',
                 'current_quantity': str(c.current_quantity),
