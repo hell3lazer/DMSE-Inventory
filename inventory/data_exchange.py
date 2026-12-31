@@ -82,7 +82,7 @@ ENTITY_SPECS = [
         'exportable': True,
         'headers': [
             'id', 'lab_code', 'location_code', 'location_name', 'cabinet_type_code',
-            'cabinet_type_name', 'room', 'cabinet', 'shelf', 'notes', 'is_active',
+            'cabinet_type_name', 'cabinet', 'row', 'column', 'notes', 'is_active',
         ],
         'required_headers': ['lab_code', 'location_code', 'location_name', 'cabinet_type_code'],
         'auto_headers': [],
@@ -90,10 +90,13 @@ ENTITY_SPECS = [
             'lab_code': 'Existing owning lab code.',
             'location_code': 'Unique code inside that lab.',
             'cabinet_type_code': 'Cabinet type code (auto-created if new).',
+            'cabinet': 'Cabinet label (e.g. POL-01, CS1).',
+            'row': 'Row / shelf level inside cabinet.',
+            'column': 'Column / bay position in that row.',
         },
         'sample': [
-            '', 'DMSE-SYN', 'SYN-F1', 'Flammables Cabinet 1', 'FLAM',
-            'Flammables Cabinet', 'B201', 'Cabinet F1', 'Shelf 1', '', 'true',
+            '', 'DMSE-POL', 'POL-01-R1', 'POL-01 Row 1', 'GEN',
+            'General Shelf / Cabinet', 'POL-01', '1', '', '', 'true',
         ],
     },
     {
@@ -447,7 +450,7 @@ def _export_entity_rows(
         for obj in qs:
             rows.append([
                 obj.id, obj.lab.code, obj.code, obj.name, obj.cabinet_type.code, obj.cabinet_type.name,
-                obj.room, obj.cabinet, obj.shelf, obj.notes,
+                obj.cabinet, obj.row, obj.column, obj.notes,
                 'true' if obj.is_active else 'false',
             ])
     elif entity_key == 'storage_rules':
@@ -781,8 +784,11 @@ def _import_locations_rows(rows, *, actor, dry_run, existing_mode, replace_missi
                 existing.cabinet_type = cab
             if loc_name:
                 existing.name = loc_name
-            for f in ('room', 'cabinet', 'shelf', 'notes'):
-                val = _s(r, f)
+            cab_val = _s(r, 'cabinet')
+            row_val = _s(r, 'row') or _s(r, 'room')
+            col_val = _s(r, 'column') or _s(r, 'shelf')
+            notes_val = _s(r, 'notes')
+            for f, val in (('cabinet', cab_val), ('row', row_val), ('column', col_val), ('notes', notes_val)):
                 if is_ov or val:
                     setattr(existing, f, val)
             if r.get('is_active') not in (None, ''):
@@ -791,9 +797,11 @@ def _import_locations_rows(rows, *, actor, dry_run, existing_mode, replace_missi
             touched.add(existing.id)
             updated += 1
         else:
+            row_val = _s(r, 'row') or _s(r, 'room')
+            col_val = _s(r, 'column') or _s(r, 'shelf')
             obj = Location.objects.create(
                 lab=lab, code=loc_code, cabinet_type=cab, name=loc_name,
-                room=_s(r, 'room'), cabinet=_s(r, 'cabinet'), shelf=_s(r, 'shelf'), notes=_s(r, 'notes'),
+                cabinet=_s(r, 'cabinet'), row=row_val, column=col_val, notes=_s(r, 'notes'),
                 is_active=_parse_bool(r.get('is_active')) if r.get('is_active') not in (None, '') else True,
             )
             touched.add(obj.id)
@@ -864,7 +872,7 @@ def _import_storage_rules_rows(rows, *, actor, dry_run, existing_mode, replace_m
 
 def _import_catalogue_rows(rows, *, actor, dry_run, existing_mode, replace_missing=False):
     mode = _norm_mode(existing_mode)
-    errors, preview, created, updated, skipped, touched = [], [], 0, 0, 0, set()
+    errors, row_warnings, preview, created, updated, skipped, touched = [], [], [], 0, 0, 0, set()
     valid_types = {c[0] for c in Item.TYPE_CHOICES}
     valid_hazards = {c[0] for c in ChemicalProfile.HAZARD_CHOICES}
     seen_ids, seen_skus = {}, {}
@@ -912,6 +920,12 @@ def _import_catalogue_rows(rows, *, actor, dry_run, existing_mode, replace_missi
             continue
         action = 'skip' if (existing and mode == 'skip') else (mode if existing else 'create')
         preview.append({'row': rn, 'action': action, 'key': (existing.sku if existing else (sku or '(auto)')), 'name': name or (existing.name if existing else '')})
+        if not existing and name:
+            from .duplicates import find_potential_chemical_duplicates
+            near = find_potential_chemical_duplicates(name, cas_clean)
+            if near:
+                top = near[0]
+                row_warnings.append({'row': rn, 'warning': f'Potential duplicate ({top["match_type"]} {int(round(top["similarity"]*100))}%): "{name}" is similar to existing "{top["name"]}" ({top["sku"]}).'})
         if dry_run or action == 'skip':
             if existing:
                 touched.add(existing.id)
@@ -985,7 +999,7 @@ def _import_catalogue_rows(rows, *, actor, dry_run, existing_mode, replace_missi
                 prof.sds_revision_date = sds_date
             prof.save()
     removed = _replace_missing_records(Item, touched) if (not dry_run and not errors and replace_missing and actor.effective_sys_admin) else 0
-    return {'valid_count': len(preview), 'imported_count': created, 'updated_count': updated, 'skipped_count': skipped, 'removed_count': removed, 'error_count': len(errors), 'preview': preview, 'errors': errors}
+    return {'valid_count': len(preview), 'imported_count': created, 'updated_count': updated, 'skipped_count': skipped, 'removed_count': removed, 'error_count': len(errors), 'warnings': row_warnings, 'preview': preview, 'errors': errors}
 
 
 def _import_equipment_rows(rows, *, actor, dry_run, existing_mode, replace_missing=False):

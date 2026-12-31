@@ -159,27 +159,27 @@ def test_multi_role_additive_union_and_lab_permissions(seed_labs, role_users):
     assert auth_client(role_users['to_a']).post('/api/labs/', {'code': 'LAB-C', 'name': 'Lab C'}).status_code == 403
     assert auth_client(role_users['sys_admin']).post('/api/labs/', {'code': 'LAB-C', 'name': 'Lab C'}).status_code == 201
 
-    # TO for Lab A can create Location in Lab A, forbidden in Lab B
+    # TO for Lab A can create Location in Lab A (auto-code), forbidden in Lab B
     to_client = auth_client(role_users['to_a'])
     assert to_client.post('/api/locations/', {
-        'lab': lab_a.id, 'cabinet_type': cab.id, 'code': 'CAB-1', 'name': 'Flam Cab 1'
+        'lab': lab_a.id, 'cabinet_type': cab.id, 'name': 'Flam Cab 1'
     }).status_code == 201
     assert to_client.post('/api/locations/', {
-        'lab': lab_b.id, 'cabinet_type': cab.id, 'code': 'CAB-2', 'name': 'Flam Cab 2'
+        'lab': lab_b.id, 'cabinet_type': cab.id, 'name': 'Flam Cab 2'
     }).status_code == 403
 
     # Grant same user Lab Attendant in Lab B + Technical Officer in Lab B -> additive union grants Lab B location creation
     LabRole.objects.create(user=role_users['to_a'], lab=lab_b, role=LabRole.ROLE_LAB_ATTENDANT)
     assert to_client.post('/api/locations/', {
-        'lab': lab_b.id, 'cabinet_type': cab.id, 'code': 'CAB-2', 'name': 'Flam Cab 2'
+        'lab': lab_b.id, 'cabinet_type': cab.id, 'name': 'Flam Cab 2'
     }).status_code == 403
     LabRole.objects.create(user=role_users['to_a'], lab=lab_b, role=LabRole.ROLE_TECHNICAL_OFFICER)
     assert to_client.post('/api/locations/', {
-        'lab': lab_b.id, 'cabinet_type': cab.id, 'code': 'CAB-2', 'name': 'Flam Cab 2'
+        'lab': lab_b.id, 'cabinet_type': cab.id, 'name': 'Flam Cab 2'
     }).status_code == 201
 
-    # Grant Chemist role to a user who also has LabRole -> union works
+    # Grant Chemist role to a user who also has LabRole -> union works (auto-code for non-SysAdmin)
     role_users['la_a'].is_chemist = True
     role_users['la_a'].save()
     la_chem = auth_client(role_users['la_a'])
-    assert la_chem.post('/api/cabinet-types/', {'code': 'CORR', 'name': 'Corrosives Cabinet'}).status_code == 201
+    assert la_chem.post('/api/cabinet-types/', {'name': 'Corrosives Cabinet'}).status_code == 201

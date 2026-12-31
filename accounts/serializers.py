@@ -450,7 +450,13 @@ class StudentProvisionSerializer(serializers.Serializer):
 
     def validate_username(self, value):
         v = value.strip()
-        if v and User.objects.filter(username__iexact=v).exists():
+        if not v:
+            return ''
+        request = self.context.get('request')
+        actor = getattr(request, 'user', None)
+        if actor and actor.is_authenticated and not actor.effective_sys_admin:
+            raise serializers.ValidationError('Only System Administrators can manually override usernames.')
+        if User.objects.filter(username__iexact=v).exists():
             raise serializers.ValidationError('This username is already taken.')
         return v
 

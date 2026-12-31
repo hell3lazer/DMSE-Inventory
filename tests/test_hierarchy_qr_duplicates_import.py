@@ -24,7 +24,7 @@ def _c(user):
 def full_env(db):
     lab = Lab.objects.create(code='LAB-1', name='Main Materials Lab')
     cab = CabinetType.objects.create(code='FLAM', name='Flammables Cabinet')
-    loc = Location.objects.create(lab=lab, cabinet_type=cab, code='F-01', name='Flam Unit 1', room='B201', cabinet='C1', shelf='S1')
+    loc = Location.objects.create(lab=lab, cabinet_type=cab, code='F-01', name='Flam Unit 1', cabinet='C1', row='1', column='2')
     sg = StorageGroup.objects.create(code='FLAM', name='Flammables')
     sa = User.objects.create_user('sa_h', 'sah@uom.lk', 'StrongPass123!', is_sys_admin=True)
     chem = User.objects.create_user('chem_h', 'chemh@uom.lk', 'StrongPass123!', is_chemist=True)

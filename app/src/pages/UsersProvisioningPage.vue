@@ -1,19 +1,18 @@
 <template>
-  <q-page class="q-pa-md">
-    <div class="dmse-page-header">
-      <div>
-        <div class="text-h5 dmse-section-heading">
-          {{ auth.isSysAdmin ? 'Users, Roles & Provisioning' : 'Users & Student Provisioning' }}
-        </div>
-        <div class="text-caption q-mt-xs" style="color: var(--muted)">
-          {{
-            auth.isSysAdmin
-              ? 'Create single or bulk accounts across all roles, edit permissions and status, and inspect account audit history.'
-              : 'Create student accounts with random passwords, print login slips, unlock accounts, or reset credentials.'
-          }}
-        </div>
-      </div>
-      <div class="row q-gutter-sm">
+  <q-page class="dmse-flights-shell">
+    <FlightsFilterConsole
+      :title="auth.isSysAdmin ? 'Users, Roles & Provisioning' : 'Users & Student Provisioning'"
+      :subtitle="
+        auth.isSysAdmin
+          ? 'Create single or bulk accounts across all roles, edit permissions and status, and inspect account audit history.'
+          : 'Create student accounts with random passwords, print login slips, unlock accounts, or reset credentials.'
+      "
+      v-model:search="searchQuery"
+      placeholder="Search username, full name, email, staff/student ID, or department…"
+      :has-active-filters="Boolean(searchQuery || filterTab !== 'all')"
+      @clear-filters="searchQuery = ''; filterTab = 'all'"
+    >
+      <template v-slot:actions>
         <template v-if="auth.isSysAdmin">
           <q-btn class="dmse-gradient-btn" icon="person_add" label="Create Account" @click="openCreateDialog" />
           <q-btn color="secondary" icon="group_add" label="Bulk Import" @click="openBulkAccountsDialog" />
@@ -23,8 +22,34 @@
           <q-btn color="primary" icon="person_add" label="Provision Student" @click="studentDialog = true" />
           <q-btn color="secondary" icon="upload_file" label="Bulk CSV Import" @click="bulkStudentDialog = true" />
         </template>
-      </div>
-    </div>
+      </template>
+
+      <template v-slot:filters>
+        <q-tabs
+          v-model="filterTab"
+          dense
+          align="left"
+          active-color="accent"
+          indicator-color="accent"
+          no-caps
+        >
+          <q-tab name="all" label="All" />
+          <q-tab v-if="auth.isSysAdmin" name="staff" label="Staff & Admins" />
+          <q-tab name="students" label="Students" />
+          <q-tab name="issues" label="Locked / Inactive" />
+        </q-tabs>
+        <q-space />
+        <q-btn
+          v-if="auth.isSysAdmin && selectedUsers.length > 0"
+          color="negative"
+          dense
+          icon="delete_sweep"
+          :label="`Delete (${selectedUsers.length})`"
+          @click="bulkDeleteOpen = true"
+        />
+        <VisualizerSortBar :options="userSortOpts" v-model:sort-by="userPag.sortBy" v-model:descending="userPag.descending" />
+      </template>
+    </FlightsFilterConsole>
 
     <!-- Temporary Credentials Banner -->
     <q-banner v-if="createdCredentials.length" class="bg-blue-1 text-primary q-mb-md rounded-borders">
@@ -54,46 +79,6 @@
         </q-item>
       </q-list>
     </q-banner>
-
-    <!-- Search & Filter Bar -->
-    <div class="row items-center justify-between q-col-gutter-sm q-mb-md">
-      <div class="col-12 col-md-auto">
-        <q-tabs
-          v-model="filterTab"
-          dense
-          align="left"
-          active-color="accent"
-          indicator-color="accent"
-          no-caps
-        >
-          <q-tab name="all" label="All" />
-          <q-tab v-if="auth.isSysAdmin" name="staff" label="Staff & Admins" />
-          <q-tab name="students" label="Students" />
-          <q-tab name="issues" label="Locked / Inactive" />
-        </q-tabs>
-      </div>
-      <div class="col-12 col-md-auto row q-gutter-sm items-center">
-        <q-btn
-          v-if="auth.isSysAdmin && selectedUsers.length > 0"
-          color="negative"
-          icon="delete_sweep"
-          :label="`Delete Selected (${selectedUsers.length})`"
-          @click="bulkDeleteOpen = true"
-        />
-        <q-input
-          v-model="searchQuery"
-          outlined
-          dense
-          clearable
-          debounce="250"
-          placeholder="Search username, name, email, ID..."
-          style="min-width: 240px"
-        >
-          <template v-slot:prepend><q-icon name="search" /></template>
-        </q-input>
-        <VisualizerSortBar :options="userSortOpts" v-model:sort-by="userPag.sortBy" v-model:descending="userPag.descending" />
-      </div>
-    </div>
 
     <!-- Users Table -->
     <q-table
@@ -686,6 +671,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useQuasar } from 'quasar'
 import api, { extractErrorMessage, fetchAllPages } from '../services/api'
 import { useAuthStore } from '../stores/auth'
+import FlightsFilterConsole from '../components/FlightsFilterConsole.vue'
 import BulkDeleteDialog from '../components/BulkDeleteDialog.vue'
 import VisualizerSortBar from '../components/VisualizerSortBar.vue'
 

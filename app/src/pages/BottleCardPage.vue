@@ -39,11 +39,34 @@
                 <div class="dmse-schema-section dmse-schema-section-required">
                   <div class="dmse-schema-title dmse-schema-title-required">Required Parameters *</div>
                   <div class="q-gutter-y-sm">
-                    <q-select v-model="assignForm.item" :options="items" option-value="id" option-label="name" emit-value map-options outlined dense label="Chemical / Item *" required />
-                    <q-select v-model="assignForm.lab" :options="labs" option-value="id" :option-label="(l) => `${l.code} — ${l.name}`" emit-value map-options outlined dense label="Lab *" required />
+                    <InlineCreateSelect
+                      v-model="assignForm.item"
+                      entity="item"
+                      :options="items"
+                      option-value="id"
+                      option-label="name"
+                      label="Chemical / Item *"
+                      @created="(it) => items.unshift(it)"
+                    />
+                    <InlineCreateSelect
+                      v-model="assignForm.lab"
+                      entity="lab"
+                      :options="labs"
+                      option-value="id"
+                      :option-label="(l) => `${l.code} — ${l.name}`"
+                      label="Lab *"
+                      @created="(l) => labs.push(l)"
+                    />
                     <div class="row q-col-gutter-sm">
                       <q-input v-model="assignForm.initial_quantity" type="number" step="any" min="0.0001" outlined dense label="Initial Quantity *" class="col-7" required />
-                      <q-select v-model="assignForm.unit" :options="unitOptions" outlined dense label="Unit *" class="col-5" required />
+                      <InlineCreateSelect
+                        v-model="assignForm.unit"
+                        entity="unit"
+                        :options="unitOptions"
+                        label="Unit *"
+                        class="col-5"
+                        @created="(u) => { if (!unitOptions.includes(u)) unitOptions.push(u) }"
+                      />
                     </div>
                   </div>
                 </div>
@@ -51,7 +74,19 @@
                 <div class="dmse-schema-section dmse-schema-section-optional">
                   <div class="dmse-schema-title dmse-schema-title-optional">Optional Details</div>
                   <div class="q-gutter-y-sm">
-                    <q-select v-model="assignForm.location" :options="locationsForAssignLab" option-value="id" option-label="name" emit-value map-options outlined dense label="Storage Location" clearable />
+                    <InlineCreateSelect
+                      v-model="assignForm.location"
+                      entity="location"
+                      :options="locationsForAssignLab"
+                      :default-lab-id="assignForm.lab"
+                      :labs="labs"
+                      :cabinet-types="cabinetTypes"
+                      option-value="id"
+                      :option-label="(l) => `${l.name} (${[l.cabinet, l.row, l.column].filter(Boolean).join('/') || l.code})`"
+                      label="Storage Location"
+                      clearable
+                      @created="(loc) => locations.push(loc)"
+                    />
                     <div class="row q-col-gutter-sm">
                       <q-input v-model="assignForm.lot_number" outlined dense label="Lot Number" class="col-6" />
                       <q-input v-model="assignForm.manufacturer_sku" outlined dense label="Manufacturer SKU" class="col-6" />
@@ -219,6 +254,9 @@
               <div class="col-6">
                 <div class="text-caption text-grey-6">Home Lab & Location</div>
                 <div class="text-body1 text-weight-medium">{{ bottle.lab_code }} — {{ bottle.location_name || 'Unassigned' }}</div>
+                <div v-if="bottle.location_cabinet || bottle.location_row || bottle.location_column" class="text-caption text-grey-7">
+                  Cab {{ bottle.location_cabinet || '—' }} / Row {{ bottle.location_row || '—' }} / Col {{ bottle.location_column || '—' }}
+                </div>
               </div>
               <div class="col-6">
                 <div class="text-caption text-grey-6">Expiry & Lot</div>
@@ -427,6 +465,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useQuasar } from 'quasar'
 import api, { extractErrorMessage, fetchAllPages } from '../services/api'
 import { useAuthStore } from '../stores/auth'
+import InlineCreateSelect from '../components/InlineCreateSelect.vue'
 import QrPreviewDialog from '../components/QrPreviewDialog.vue'
 
 const route = useRoute()
@@ -438,6 +477,7 @@ const bottle = ref(null)
 const labs = ref([])
 const items = ref([])
 const locations = ref([])
+const cabinetTypes = ref([])
 const loading = ref(true)
 const errorMsg = ref('')
 const qrDialog = ref(false)
@@ -490,7 +530,7 @@ const returnForm = ref({
 })
 const returning = ref(false)
 
-const unitOptions = ['mL', 'L', 'uL', 'g', 'mg', 'kg', 'pcs', 'units']
+const unitOptions = ref(['mL', 'L', 'uL', 'g', 'mg', 'kg', 'pcs', 'units'])
 
 const sdsLink = computed(() => {
   const p = bottle.value?.chemical_profile
@@ -532,12 +572,14 @@ async function loadBottle() {
     if (bRes.data.status === 'unassigned') {
       assignForm.value.lab = bRes.data.lab || null
       if (auth.canReviewLogs) {
-        const [itemsData, locsData] = await Promise.all([
+        const [itemsData, locsData, cabData] = await Promise.all([
           fetchAllPages('/items/'),
-          fetchAllPages('/locations/')
+          fetchAllPages('/locations/'),
+          fetchAllPages('/cabinet-types/')
         ])
         items.value = itemsData
         locations.value = locsData
+        cabinetTypes.value = cabData
       }
     } else {
       unit.value = bRes.data.unit

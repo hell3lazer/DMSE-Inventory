@@ -16,10 +16,39 @@ from .models import (
 from .services import assign_unassigned_container, check_storage_compatibility, receive_container
 
 
+def _user_is_sys_admin(serializer) -> bool:
+    req = serializer.context.get('request')
+    user = getattr(req, 'user', None)
+    return bool(user and user.is_authenticated and user.effective_sys_admin)
+
+
+def _user_is_chemist_or_admin(serializer) -> bool:
+    req = serializer.context.get('request')
+    user = getattr(req, 'user', None)
+    return bool(user and user.is_authenticated and (user.effective_sys_admin or user.is_chemist))
+
+
 class StorageGroupSerializer(serializers.ModelSerializer):
+    code = serializers.CharField(max_length=32, required=False, allow_blank=True, default='')
+
     class Meta:
         model = StorageGroup
         fields = ['id', 'code', 'name', 'description']
+
+    def validate_code(self, value):
+        v = (value or '').strip()
+        if not v:
+            return ''
+        if self.instance and v == self.instance.code:
+            return v
+        if not _user_is_sys_admin(self):
+            raise serializers.ValidationError('Only System Administrators can manually set storage group codes.')
+        qs = StorageGroup.objects.filter(code__iexact=v)
+        if self.instance:
+            qs = qs.exclude(pk=self.instance.pk)
+        if qs.exists():
+            raise serializers.ValidationError(f'Storage group code "{v}" already exists.')
+        return v
 
 
 class StorageCompatibilityRuleSerializer(serializers.ModelSerializer):
@@ -44,9 +73,26 @@ class StorageCompatibilityRuleSerializer(serializers.ModelSerializer):
 
 
 class SupplierSerializer(serializers.ModelSerializer):
+    code = serializers.CharField(max_length=32, required=False, allow_blank=True, default='')
+
     class Meta:
         model = Supplier
         fields = ['id', 'code', 'name', 'contact_name', 'email', 'phone', 'catalog_url', 'notes', 'is_active']
+
+    def validate_code(self, value):
+        v = (value or '').strip()
+        if not v:
+            return ''
+        if self.instance and v == self.instance.code:
+            return v
+        if not _user_is_sys_admin(self):
+            raise serializers.ValidationError('Only System Administrators can manually set supplier codes.')
+        qs = Supplier.objects.filter(code__iexact=v)
+        if self.instance:
+            qs = qs.exclude(pk=self.instance.pk)
+        if qs.exists():
+            raise serializers.ValidationError(f'Supplier code "{v}" already exists.')
+        return v
 
 
 class ChemicalProfileSerializer(serializers.ModelSerializer):
@@ -104,6 +150,10 @@ class ItemSerializer(serializers.ModelSerializer):
         v = (value or '').strip()
         if not v:
             return ''
+        if self.instance and v == self.instance.sku:
+            return v
+        if self.context.get('request') and not _user_is_sys_admin(self):
+            raise serializers.ValidationError('Only System Administrators can manually set catalogue SKUs.')
         qs = Item.objects.filter(sku__iexact=v)
         if self.instance:
             qs = qs.exclude(pk=self.instance.pk)
@@ -144,6 +194,9 @@ class ContainerSerializer(serializers.ModelSerializer):
     lab_name = serializers.SerializerMethodField()
     location_name = serializers.SerializerMethodField()
     location_code = serializers.SerializerMethodField()
+    location_cabinet = serializers.SerializerMethodField()
+    location_row = serializers.SerializerMethodField()
+    location_column = serializers.SerializerMethodField()
     supplier_name = serializers.SerializerMethodField()
     chemical_profile = serializers.SerializerMethodField()
     qr_url = serializers.SerializerMethodField()
@@ -171,6 +224,9 @@ class ContainerSerializer(serializers.ModelSerializer):
             'location',
             'location_code',
             'location_name',
+            'location_cabinet',
+            'location_row',
+            'location_column',
             'supplier',
             'supplier_name',
             'lot_number',
@@ -217,6 +273,15 @@ class ContainerSerializer(serializers.ModelSerializer):
 
     def get_location_code(self, obj):
         return obj.location.code if obj.location_id else ''
+
+    def get_location_cabinet(self, obj):
+        return obj.location.cabinet if obj.location_id else ''
+
+    def get_location_row(self, obj):
+        return obj.location.row if obj.location_id else ''
+
+    def get_location_column(self, obj):
+        return obj.location.column if obj.location_id else ''
 
     def get_supplier_name(self, obj):
         return obj.supplier.name if obj.supplier_id else ''
@@ -282,6 +347,16 @@ class ContainerUpdateSerializer(serializers.ModelSerializer):
             'notes',
         ]
 
+    def validate_custom_qr_url(self, value):
+        v = (value or '').strip()
+        if not v:
+            return ''
+        if self.instance and v == (self.instance.custom_qr_url or ''):
+            return v
+        if self.context.get('request') and not _user_is_sys_admin(self):
+            raise serializers.ValidationError('Only System Administrators can manually override QR URLs.')
+        return v
+
     def validate(self, attrs):
         instance: Container = self.instance
         new_loc = attrs.get('location', instance.location)
@@ -307,10 +382,17 @@ class ContainerPreprintBatchSerializer(serializers.Serializer):
     )
     prefix = serializers.ChoiceField(choices=['DMSE-CH', 'DMSE-LB'], default='DMSE-CH', required=False)
     preset = serializers.ChoiceField(
-        choices=['avery_l7160', 'a4_2x5', 'a4_4x10', 'a4_6x13', 'a4_6x16'],
-        default='avery_l7160',
+        choices=['matlab_5x6', 'avery_l7160', 'a4_2x5', 'a4_4x10', 'a4_6x13', 'a4_6x16'],
         required=False,
+        allow_null=True,
     )
+    rows = serializers.IntegerField(min_value=1, max_value=20, required=False, default=6)
+    cols = serializers.IntegerField(min_value=1, max_value=12, required=False, default=5)
+    margin_x_mm = serializers.FloatField(min_value=2.0, max_value=40.0, required=False, default=12.0)
+    margin_y_mm = serializers.FloatField(min_value=2.0, max_value=40.0, required=False, default=12.0)
+    gap_x_mm = serializers.FloatField(min_value=0.0, max_value=20.0, required=False, default=4.0)
+    gap_y_mm = serializers.FloatField(min_value=0.0, max_value=20.0, required=False, default=4.0)
+    show_grid = serializers.BooleanField(required=False, default=False)
     start_offset = serializers.IntegerField(min_value=0, default=0, required=False)
     notes = serializers.CharField(max_length=255, required=False, allow_blank=True, default='')
 
@@ -375,8 +457,18 @@ class ContainerReceiveSerializer(serializers.Serializer):
 
     def validate_container_code(self, value):
         v = (value or '').strip()
-        if v and Container.objects.filter(container_code__iexact=v).exists():
+        if not v:
+            return ''
+        if self.context.get('request') and not _user_is_chemist_or_admin(self):
+            raise serializers.ValidationError('Only Chemists or System Administrators can manually enter a container code.')
+        if Container.objects.filter(container_code__iexact=v).exists():
             raise serializers.ValidationError(f'Container code "{v}" is already in use.')
+        return v
+
+    def validate_custom_qr_url(self, value):
+        v = (value or '').strip()
+        if v and self.context.get('request') and not _user_is_sys_admin(self):
+            raise serializers.ValidationError('Only System Administrators can manually override QR URLs.')
         return v
 
     def create(self, validated_data):

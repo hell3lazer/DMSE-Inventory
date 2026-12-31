@@ -1,6 +1,8 @@
 """SysAdmin-only duplicate detection & atomic merging preserving SKU, container_code, and QR."""
 from collections import defaultdict
 from decimal import Decimal
+from difflib import SequenceMatcher
+import re
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
@@ -51,15 +53,91 @@ def _container_dict(c: Container) -> dict:
     }
 
 
+_CHEM_SYNONYMS = {
+    'isopropyl alcohol': '2 propanol',
+    'isopropanol': '2 propanol',
+    'ethyl alcohol': 'ethanol',
+    'methyl alcohol': 'methanol',
+    'methyl ethyl ketone': 'butanone',
+    'mek': 'butanone',
+    '2 butanone': 'butanone',
+    'glycerine': 'glycerol',
+    'thiocarbamide': 'thiourea',
+    'cupric sulfate': 'copper 2 sulfate',
+    'ferric chloride': 'iron 3 chloride',
+    'stannous chloride': 'tin 2 chloride',
+    'ethanal': 'acetaldehyde',
+    'ethanediol': 'ethylene glycol',
+    'dmso': 'dimethyl sulfoxide',
+    'dmf': 'dimethyl formamide',
+    'dmac': 'dimethyl acetamide',
+    'dcm': 'dichloromethane',
+    'methylene chloride': 'dichloromethane',
+    'orthophosphoric acid': 'phosphoric acid',
+}
+
+
+def canonicalize_chemical_name(val: str | None) -> str:
+    s = _norm(val)
+    if not s:
+        return ''
+    s = s.replace('sulph', 'sulf').replace('pottas', 'potass').replace('pottac', 'potass')
+    s = s.replace('(iv)', ' 4 ').replace('(iii)', ' 3 ').replace('(ii)', ' 2 ').replace('(i)', ' 1 ')
+    s = re.sub(r'\b(iv)\b', '4', s)
+    s = re.sub(r'\b(iii)\b', '3', s)
+    s = re.sub(r'\b(ii)\b', '2', s)
+    s = re.sub(
+        r'\b(ar|gr|lr|acs|anhydrous|monohydrate|dihydrate|pentahydrate|hexahydrate|dodecahydrate|'
+        r'hydrated|purified|extra|pure|analytical|laboratory|grade|commercial|technical|glacial|'
+        r'reagent|solution|pellets|rolls|dry|tribasic)\b',
+        ' ',
+        s,
+    )
+    s = re.sub(r'[^a-z0-9]+', ' ', s).strip()
+    return _CHEM_SYNONYMS.get(s, s)
+
+
+def find_potential_chemical_duplicates(name: str, cas_number: str = '', *, exclude_item_id: int | None = None, threshold: float = 0.84) -> list[dict]:
+    """Return exact, CAS, synonym/base-variant, or fuzzy near-match existing catalogue items (non-blocking)."""
+    raw_norm = _norm(name)
+    canon = canonicalize_chemical_name(name)
+    cas_norm = _norm(cas_number)
+    if not raw_norm and not cas_norm:
+        return []
+
+    qs = Item.objects.select_related('chemical_profile').all()
+    if exclude_item_id:
+        qs = qs.exclude(pk=exclude_item_id)
+
+    matches = []
+    for it in qs:
+        prof = getattr(it, 'chemical_profile', None)
+        it_cas = _norm(prof.cas_number if prof else '')
+        it_norm = _norm(it.name)
+        it_canon = canonicalize_chemical_name(it.name)
+
+        if cas_norm and it_cas and cas_norm == it_cas:
+            matches.append({'id': it.id, 'sku': it.sku, 'name': it.name, 'match_type': 'Same CAS', 'similarity': 1.0})
+        elif raw_norm and raw_norm == it_norm:
+            matches.append({'id': it.id, 'sku': it.sku, 'name': it.name, 'match_type': 'Exact Name', 'similarity': 1.0})
+        elif canon and it_canon and canon == it_canon:
+            matches.append({'id': it.id, 'sku': it.sku, 'name': it.name, 'match_type': 'Base / Synonym Variant', 'similarity': 0.96})
+        elif canon and it_canon and len(canon) >= 4 and len(it_canon) >= 4:
+            sim = SequenceMatcher(None, canon, it_canon).ratio()
+            if sim >= threshold:
+                matches.append({'id': it.id, 'sku': it.sku, 'name': it.name, 'match_type': 'Fuzzy Near-Match', 'similarity': round(sim, 3)})
+    return sorted(matches, key=lambda m: -m['similarity'])[:5]
+
+
 def _location_dict(loc: Location) -> dict:
     return {
         'id': loc.id,
         'lab_code': loc.lab.code,
         'code': loc.code,
         'name': loc.name,
-        'room': loc.room,
         'cabinet': loc.cabinet,
-        'shelf': loc.shelf,
+        'row': loc.row,
+        'column': loc.column,
         'cabinet_type_name': loc.cabinet_type.name,
         'container_count': loc.containers.count(),
     }
@@ -110,11 +188,55 @@ def detect_duplicates(entity_type: str = 'all') -> dict:
             if prof and _norm(prof.cas_number):
                 by_cas[_norm(prof.cas_number)].append(it)
         clusters = _cluster_from_groups(by_name, 'Same Name', _item_dict)
+        for cl in clusters:
+            cl['match_type'] = 'exact'
+            cl['similarity'] = 1.0
         existing_sigs = {tuple(sorted(r['id'] for r in c['records'])) for c in clusters}
         for cl in _cluster_from_groups(by_cas, 'Same CAS', _item_dict):
             sig = tuple(sorted(r['id'] for r in cl['records']))
             if sig not in existing_sigs:
+                cl['match_type'] = 'cas'
+                cl['similarity'] = 1.0
                 clusters.append(cl)
+                existing_sigs.add(sig)
+
+        # Base chemical / synonym / grade-variant clusters
+        by_canon = defaultdict(list)
+        for it in items:
+            cn = canonicalize_chemical_name(it.name)
+            if cn:
+                by_canon[cn].append(it)
+        for cl in _cluster_from_groups(by_canon, 'Base / Synonym Variant', _item_dict):
+            sig = tuple(sorted(r['id'] for r in cl['records']))
+            if sig not in existing_sigs:
+                cl['match_type'] = 'variant'
+                cl['similarity'] = 0.96
+                clusters.append(cl)
+                existing_sigs.add(sig)
+
+        # Fuzzy near-match pairs (SequenceMatcher >= 0.84)
+        for i in range(len(items)):
+            ci = canonicalize_chemical_name(items[i].name)
+            if len(ci) < 4:
+                continue
+            for j in range(i + 1, len(items)):
+                cj = canonicalize_chemical_name(items[j].name)
+                if len(cj) < 4 or ci == cj:
+                    continue
+                sim = SequenceMatcher(None, ci, cj).ratio()
+                if sim >= 0.84:
+                    pair = sorted([items[i], items[j]], key=lambda o: o.id)
+                    sig = tuple(o.id for o in pair)
+                    if sig not in existing_sigs:
+                        existing_sigs.add(sig)
+                        clusters.append({
+                            'key': f'fuzzy:{sig[0]}-{sig[1]}',
+                            'reason': f'Fuzzy Near-Match ({int(round(sim * 100))}%): {pair[0].name} ≈ {pair[1].name}',
+                            'match_type': 'fuzzy',
+                            'similarity': round(sim, 3),
+                            'records': [_item_dict(o) for o in pair],
+                        })
+
         result['items'] = clusters
 
     if entity_type in ('all', 'containers'):
@@ -148,7 +270,7 @@ def detect_duplicates(entity_type: str = 'all') -> dict:
             nn = _norm(loc.name)
             if nn:
                 by_name[f'{loc.lab.code} / {nn}'].append(loc)
-            spot_parts = [_norm(loc.room), _norm(loc.cabinet), _norm(loc.shelf)]
+            spot_parts = [_norm(loc.cabinet), _norm(loc.row), _norm(loc.column)]
             if any(spot_parts):
                 by_spot[f'{loc.lab.code} / {"-".join(spot_parts)}'].append(loc)
         clusters = _cluster_from_groups(by_name, 'Same Lab & Name', _location_dict)
@@ -326,12 +448,12 @@ def merge_duplicates(
         for dup in dups:
             Container.objects.filter(location=dup).update(location=primary, lab=primary.lab)
             EquipmentAsset.objects.filter(location=dup).update(location=primary, lab=primary.lab)
-            if not primary.room and dup.room:
-                primary.room = dup.room
             if not primary.cabinet and dup.cabinet:
                 primary.cabinet = dup.cabinet
-            if not primary.shelf and dup.shelf:
-                primary.shelf = dup.shelf
+            if not primary.row and dup.row:
+                primary.row = dup.row
+            if not primary.column and dup.column:
+                primary.column = dup.column
             dup.delete()
         primary.save()
         return {'entity_type': 'locations', 'primary_id': primary.id, 'merged_count': len(dups)}

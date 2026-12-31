@@ -4,6 +4,7 @@ from .models import CheckoutRecord, EquipmentAsset
 
 
 class EquipmentAssetSerializer(serializers.ModelSerializer):
+    asset_tag = serializers.CharField(max_length=64, required=False, allow_blank=True, default='')
     item_name = serializers.CharField(source='item.name', read_only=True)
     item_type = serializers.CharField(source='item.item_type', read_only=True)
     lab_code = serializers.CharField(source='lab.code', read_only=True)
@@ -30,6 +31,23 @@ class EquipmentAssetSerializer(serializers.ModelSerializer):
             'updated_at',
         ]
         read_only_fields = ['id', 'created_at', 'updated_at']
+
+    def validate_asset_tag(self, value):
+        v = (value or '').strip()
+        if not v:
+            return ''
+        if self.instance and v == self.instance.asset_tag:
+            return v
+        req = self.context.get('request')
+        user = getattr(req, 'user', None)
+        if not (user and user.is_authenticated and user.effective_sys_admin):
+            raise serializers.ValidationError('Only System Administrators can manually set equipment asset tags.')
+        qs = EquipmentAsset.objects.filter(asset_tag__iexact=v)
+        if self.instance:
+            qs = qs.exclude(pk=self.instance.pk)
+        if qs.exists():
+            raise serializers.ValidationError(f'Asset tag "{v}" already exists.')
+        return v
 
 
 class CheckoutRecordSerializer(serializers.ModelSerializer):

@@ -1,4 +1,5 @@
 import io
+import math
 
 import segno
 from django.conf import settings
@@ -6,63 +7,64 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.units import mm
 from reportlab.pdfgen import canvas
 
+# Legacy preset fallback mappings (mapped into MATLAB PrintPreview.m dynamic rows/cols math)
 LABEL_PRESETS = {
-    # Avery L7160: 21 labels per A4 sheet (3 columns x 7 rows), 63.5mm x 38.1mm
-    'avery_l7160': {
-        'cols': 3,
-        'rows': 7,
-        'label_w_mm': 63.5,
-        'label_h_mm': 38.1,
-        'margin_left_mm': 7.2,
-        'margin_top_mm': 15.1,
-        'gap_x_mm': 2.5,
-        'gap_y_mm': 0.0,
-    },
-    # Larger 2x5 sheet (10 labels per A4 sheet) for bigger reagent bottles
-    'a4_2x5': {
-        'cols': 2,
-        'rows': 5,
-        'label_w_mm': 95.0,
-        'label_h_mm': 52.0,
-        'margin_left_mm': 8.0,
-        'margin_top_mm': 14.0,
-        'gap_x_mm': 4.0,
-        'gap_y_mm': 2.5,
-    },
-    # High-density 4x10 sheet (40 labels per A4 sheet) for small vials and reagent bottles
-    'a4_4x10': {
-        'cols': 4,
-        'rows': 10,
-        'label_w_mm': 48.5,
-        'label_h_mm': 25.4,
-        'margin_left_mm': 8.0,
-        'margin_top_mm': 21.5,
-        'gap_x_mm': 0.0,
-        'gap_y_mm': 0.0,
-    },
-    # Mini 6x13 sheet (78 labels per A4 sheet, 31.0 x 21.0 mm)
-    'a4_6x13': {
-        'cols': 6,
-        'rows': 13,
-        'label_w_mm': 31.0,
-        'label_h_mm': 21.0,
-        'margin_left_mm': 8.25,
-        'margin_top_mm': 12.0,
-        'gap_x_mm': 1.5,
-        'gap_y_mm': 0.0,
-    },
-    # Micro 6x16 sheet (96 labels per A4 sheet, 30.0 x 16.5 mm)
-    'a4_6x16': {
-        'cols': 6,
-        'rows': 16,
-        'label_w_mm': 30.0,
-        'label_h_mm': 16.5,
-        'margin_left_mm': 10.0,
-        'margin_top_mm': 16.5,
-        'gap_x_mm': 2.0,
-        'gap_y_mm': 0.0,
-    },
+    'matlab_5x6': {'cols': 5, 'rows': 6, 'margin_x_mm': 12.0, 'margin_y_mm': 12.0, 'gap_x_mm': 4.0, 'gap_y_mm': 4.0},
+    'avery_l7160': {'cols': 3, 'rows': 7, 'margin_x_mm': 12.0, 'margin_y_mm': 12.0, 'gap_x_mm': 4.0, 'gap_y_mm': 4.0},
+    'a4_2x5': {'cols': 2, 'rows': 5, 'margin_x_mm': 12.0, 'margin_y_mm': 12.0, 'gap_x_mm': 4.0, 'gap_y_mm': 4.0},
+    'a4_4x10': {'cols': 4, 'rows': 10, 'margin_x_mm': 10.0, 'margin_y_mm': 12.0, 'gap_x_mm': 3.0, 'gap_y_mm': 3.0},
+    'a4_6x13': {'cols': 6, 'rows': 13, 'margin_x_mm': 8.0, 'margin_y_mm': 10.0, 'gap_x_mm': 2.0, 'gap_y_mm': 2.0},
+    'a4_6x16': {'cols': 6, 'rows': 16, 'margin_x_mm': 8.0, 'margin_y_mm': 10.0, 'gap_x_mm': 2.0, 'gap_y_mm': 1.5},
 }
+
+
+def compute_a4_grid_layout(
+    *,
+    cols: int = 5,
+    rows: int = 6,
+    margin_x_mm: float = 12.0,
+    margin_y_mm: float = 12.0,
+    gap_x_mm: float = 4.0,
+    gap_y_mm: float = 4.0,
+    num_items: int = 1,
+) -> dict:
+    """
+    Exact MATLAB PrintPreview.m A4 Portrait (210 x 297 mm) centered square-cell grid calculation.
+    """
+    page_w = 210.0
+    page_h = 297.0
+    cols = max(1, min(12, int(cols or 5)))
+    rows = max(1, min(20, int(rows or 6)))
+    margin_x_mm = max(2.0, min(40.0, float(margin_x_mm)))
+    margin_y_mm = max(2.0, min(40.0, float(margin_y_mm)))
+    gap_x_mm = max(0.0, min(20.0, float(gap_x_mm)))
+    gap_y_mm = max(0.0, min(20.0, float(gap_y_mm)))
+
+    max_cell_w = (page_w - 2.0 * margin_x_mm - (cols - 1) * gap_x_mm) / cols
+    max_cell_h = (page_h - 2.0 * margin_y_mm - (rows - 1) * gap_y_mm) / rows
+    cell_size = max(8.0, min(max_cell_w, max_cell_h))
+
+    total_grid_w = cols * cell_size + (cols - 1) * gap_x_mm
+    total_grid_h = rows * cell_size + (rows - 1) * gap_y_mm
+    start_x = (page_w - total_grid_w) / 2.0
+    start_y = (page_h - total_grid_h) / 2.0
+
+    per_page = cols * rows
+    total_pages = max(1, math.ceil(max(0, num_items) / per_page)) if num_items > 0 else 1
+
+    return {
+        'page_w_mm': page_w,
+        'page_h_mm': page_h,
+        'cols': cols,
+        'rows': rows,
+        'cell_size_mm': round(cell_size, 2),
+        'gap_x_mm': gap_x_mm,
+        'gap_y_mm': gap_y_mm,
+        'start_x_mm': round(start_x, 2),
+        'start_y_mm': round(start_y, 2),
+        'per_page': per_page,
+        'total_pages': total_pages,
+    }
 
 
 def build_qr_url(container_or_token, request=None) -> str:
@@ -113,90 +115,84 @@ def _draw_qr_matrix(c: canvas.Canvas, payload: str, x: float, y: float, size_pts
 def render_container_labels_pdf(
     containers,
     *,
-    preset: str = 'avery_l7160',
+    preset: str | None = None,
+    rows: int | None = None,
+    cols: int | None = None,
+    margin_x_mm: float | None = None,
+    margin_y_mm: float | None = None,
+    gap_x_mm: float | None = None,
+    gap_y_mm: float | None = None,
     start_offset: int = 0,
-    show_grid: bool = True,
+    show_grid: bool = False,
     request=None,
 ) -> bytes:
     """
-    Render an A4 sticker-sheet PDF of bottle QR labels.
-    Each label strictly contains ONLY the bold container_code centered directly above the QR code.
+    Render a multi-page A4 Portrait (210 x 297 mm) PDF using MATLAB PrintPreview.m
+    centered uniform-square-cell grid math. Each label contains ONLY bold
+    container_code centered directly above its tight QR matrix.
     """
-    cfg = LABEL_PRESETS.get(preset, LABEL_PRESETS['avery_l7160'])
-    cols = cfg['cols']
-    rows = cfg['rows']
-    per_page = cols * rows
-    label_w = cfg['label_w_mm'] * mm
-    label_h = cfg['label_h_mm'] * mm
-    margin_left = cfg['margin_left_mm'] * mm
-    margin_top = cfg['margin_top_mm'] * mm
-    gap_x = cfg['gap_x_mm'] * mm
-    gap_y = cfg['gap_y_mm'] * mm
+    base_cfg = LABEL_PRESETS.get(preset or 'matlab_5x6', LABEL_PRESETS['matlab_5x6'])
+    eff_cols = cols if cols is not None else base_cfg['cols']
+    eff_rows = rows if rows is not None else base_cfg['rows']
+    eff_mx = margin_x_mm if margin_x_mm is not None else base_cfg['margin_x_mm']
+    eff_my = margin_y_mm if margin_y_mm is not None else base_cfg['margin_y_mm']
+    eff_gx = gap_x_mm if gap_x_mm is not None else base_cfg['gap_x_mm']
+    eff_gy = gap_y_mm if gap_y_mm is not None else base_cfg['gap_y_mm']
 
-    page_w, page_h = A4
+    layout = compute_a4_grid_layout(
+        cols=eff_cols,
+        rows=eff_rows,
+        margin_x_mm=eff_mx,
+        margin_y_mm=eff_my,
+        gap_x_mm=eff_gx,
+        gap_y_mm=eff_gy,
+        num_items=len(containers),
+    )
+
+    c_cols = layout['cols']
+    c_rows = layout['rows']
+    per_page = layout['per_page']
+    cell_size = layout['cell_size_mm'] * mm
+    gap_x = layout['gap_x_mm'] * mm
+    gap_y = layout['gap_y_mm'] * mm
+    start_x = layout['start_x_mm'] * mm
+    start_y = layout['start_y_mm'] * mm
+
     buffer = io.BytesIO()
     c = canvas.Canvas(buffer, pagesize=A4)
 
-    offset = max(0, int(start_offset))
+    offset = max(0, int(start_offset or 0))
+
+    # Proportional font & gap scaling from cell size (matching Generator_v1.m + PrintPreview.m look)
+    code_font_size = max(4.2, min(11.0, layout['cell_size_mm'] * 0.21))
+    text_gap = max(0.7, min(2.4, layout['cell_size_mm'] * 0.045)) * mm
+    top_pad = max(0.5, min(2.0, layout['cell_size_mm'] * 0.035)) * mm
+    qr_size = max(6.0 * mm, cell_size - code_font_size - text_gap - top_pad)
 
     for idx, container in enumerate(containers):
         slot_index = offset + idx
         if idx > 0 and slot_index % per_page == 0:
             c.showPage()
         slot_on_page = slot_index % per_page
-        col = slot_on_page % cols
-        row = slot_on_page // cols
+        col = slot_on_page % c_cols
+        row = slot_on_page // c_cols
 
-        x = margin_left + col * (label_w + gap_x)
-        y_top = page_h - margin_top - row * (label_h + gap_y)
-        y = y_top - label_h
+        left = start_x + col * (cell_size + gap_x)
+        bottom = start_y + (c_rows - 1 - row) * (cell_size + gap_y)
 
         if show_grid:
             c.saveState()
-            c.setStrokeColorRGB(0.82, 0.82, 0.82)
-            c.setLineWidth(0.4)
-            c.roundRect(x, y, label_w, label_h, 1.5 * mm)
+            c.setStrokeColorRGB(0.85, 0.85, 0.85)
+            c.setLineWidth(0.35)
+            c.rect(left, bottom, cell_size, cell_size, stroke=1, fill=0)
             c.restoreState()
 
-        # Strictly render ONLY the bold container_code centered directly above the QR square
-        if preset == 'a4_2x5':
-            code_font_size = 11.5
-            text_gap = 2.6 * mm
-            pad_v = 3.5 * mm
-            pad_h = 3.5 * mm
-        elif preset == 'a4_4x10':
-            code_font_size = 7.2
-            text_gap = 1.4 * mm
-            pad_v = 1.8 * mm
-            pad_h = 1.8 * mm
-        elif preset == 'a4_6x13':
-            code_font_size = 5.4
-            text_gap = 1.0 * mm
-            pad_v = 1.3 * mm
-            pad_h = 1.3 * mm
-        elif preset == 'a4_6x16':
-            code_font_size = 4.9
-            text_gap = 0.8 * mm
-            pad_v = 1.0 * mm
-            pad_h = 1.0 * mm
-        else:  # avery_l7160
-            code_font_size = 9.0
-            text_gap = 2.0 * mm
-            pad_v = 2.6 * mm
-            pad_h = 2.6 * mm
-
-        max_qr_h = label_h - (2 * pad_v) - code_font_size - text_gap
-        max_qr_w = label_w - (2 * pad_h)
-        qr_size = max(9.5 * mm, min(max_qr_h, max_qr_w))
-        block_h = qr_size + text_gap + code_font_size
-        block_bottom = y + (label_h - block_h) / 2.0
-
-        qr_x = x + (label_w - qr_size) / 2.0
-        qr_y = block_bottom
+        qr_x = left + (cell_size - qr_size) / 2.0
+        qr_y = bottom
         code_y = qr_y + qr_size + text_gap
 
         c.setFont('Helvetica-Bold', code_font_size)
-        c.drawCentredString(x + label_w / 2.0, code_y, container.container_code)
+        c.drawCentredString(left + cell_size / 2.0, code_y, container.container_code)
         _draw_qr_matrix(c, build_qr_url(container, request=request), qr_x, qr_y, qr_size)
 
     c.save()

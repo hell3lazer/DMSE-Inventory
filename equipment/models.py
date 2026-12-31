@@ -18,7 +18,7 @@ class EquipmentAsset(models.Model):
     ]
 
     item = models.ForeignKey('inventory.Item', on_delete=models.PROTECT, related_name='equipment_assets')
-    asset_tag = models.CharField(max_length=64, unique=True)
+    asset_tag = models.CharField(max_length=64, unique=True, blank=True)
     serial_number = models.CharField(max_length=120, blank=True, default='')
     lab = models.ForeignKey('labs.Lab', on_delete=models.PROTECT, related_name='equipment_assets')
     location = models.ForeignKey('labs.Location', on_delete=models.SET_NULL, null=True, blank=True, related_name='equipment_assets')
@@ -33,6 +33,17 @@ class EquipmentAsset(models.Model):
 
     class Meta:
         ordering = ['asset_tag']
+
+    def save(self, *args, **kwargs):
+        if not self.asset_tag:
+            idx = 1
+            while True:
+                candidate = f'DMSE-EQ-{idx:04d}'
+                if not EquipmentAsset.objects.filter(asset_tag__iexact=candidate).exclude(pk=self.pk).exists():
+                    self.asset_tag = candidate
+                    break
+                idx += 1
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return f'{self.asset_tag} - {self.item.name}'

@@ -21,6 +21,16 @@ class EquipmentAssetViewSet(viewsets.ModelViewSet):
     def get_permissions(self):
         return [permissions.IsAuthenticated(), PasswordChangeNotRequired(), RejectGuestUnlessAllowedRead()]
 
+    def create(self, request, *args, **kwargs):
+        lab_id = request.data.get('lab')
+        if lab_id not in (None, ''):
+            try:
+                if not request.user.can_manage_lab_locations(int(lab_id)):
+                    raise PermissionDenied('Only lab Technical Officer, Chemist, or Sys Admin can register equipment assets.')
+            except (TypeError, ValueError):
+                pass
+        return super().create(request, *args, **kwargs)
+
     def perform_create(self, serializer):
         lab = serializer.validated_data['lab']
         if not self.request.user.can_manage_lab_locations(lab.id):

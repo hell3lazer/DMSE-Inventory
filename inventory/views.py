@@ -278,7 +278,14 @@ class ContainerViewSet(viewsets.ModelViewSet):
 
         pdf_bytes = render_container_labels_pdf(
             containers,
-            preset=d.get('preset', 'avery_l7160'),
+            preset=d.get('preset'),
+            rows=d.get('rows') if d.get('preset') is None else None,
+            cols=d.get('cols') if d.get('preset') is None else None,
+            margin_x_mm=d.get('margin_x_mm') if d.get('preset') is None else None,
+            margin_y_mm=d.get('margin_y_mm') if d.get('preset') is None else None,
+            gap_x_mm=d.get('gap_x_mm') if d.get('preset') is None else None,
+            gap_y_mm=d.get('gap_y_mm') if d.get('preset') is None else None,
+            show_grid=bool(d.get('show_grid', False)),
             start_offset=d.get('start_offset', 0),
             request=request,
         )
@@ -417,9 +424,28 @@ class ContainerViewSet(viewsets.ModelViewSet):
             allowed_labs = set(request.user.managed_lab_ids([LabRole.ROLE_TECHNICAL_OFFICER]))
             if any(c.lab_id is not None and c.lab_id not in allowed_labs for c in containers):
                 raise PermissionDenied('Technical Officers can only print QR labels for bottles in their assigned labs (or unassigned stickers).')
-        preset = request.data.get('preset', 'avery_l7160')
+        preset = request.data.get('preset')
+        rows = request.data.get('rows')
+        cols = request.data.get('cols')
+        margin_x_mm = request.data.get('margin_x_mm')
+        margin_y_mm = request.data.get('margin_y_mm')
+        gap_x_mm = request.data.get('gap_x_mm')
+        gap_y_mm = request.data.get('gap_y_mm')
+        show_grid = bool(request.data.get('show_grid', False))
         start_offset = int(request.data.get('start_offset', 0) or 0)
-        pdf_bytes = render_container_labels_pdf(containers, preset=preset, start_offset=start_offset, request=request)
+        pdf_bytes = render_container_labels_pdf(
+            containers,
+            preset=preset,
+            rows=int(rows) if rows is not None else None,
+            cols=int(cols) if cols is not None else None,
+            margin_x_mm=float(margin_x_mm) if margin_x_mm is not None else None,
+            margin_y_mm=float(margin_y_mm) if margin_y_mm is not None else None,
+            gap_x_mm=float(gap_x_mm) if gap_x_mm is not None else None,
+            gap_y_mm=float(gap_y_mm) if gap_y_mm is not None else None,
+            show_grid=show_grid,
+            start_offset=start_offset,
+            request=request,
+        )
         resp = HttpResponse(pdf_bytes, content_type='application/pdf')
         resp['Content-Disposition'] = 'attachment; filename="dmse_qr_labels.pdf"'
         return resp

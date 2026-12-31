@@ -36,7 +36,13 @@
         <q-card v-for="cl in sortedClusters" :key="cl.key" class="dmse-card q-pa-md">
           <div class="row items-center justify-between q-mb-sm">
             <div>
-              <div class="text-subtitle1 text-weight-bold">{{ cl.reason }}</div>
+              <div class="row items-center q-gutter-xs">
+                <div class="text-subtitle1 text-weight-bold">{{ cl.reason }}</div>
+                <q-badge v-if="cl.match_type" :color="matchBadgeColor(cl.match_type)">
+                  {{ cl.match_type.toUpperCase() }}
+                  <template v-if="cl.similarity"> · {{ Math.round(cl.similarity * 100) }}%</template>
+                </q-badge>
+              </div>
               <div class="text-caption" style="color: var(--muted)">
                 Select the <strong>primary record to keep</strong>. Its SKU / container code / QR link remain untouched.
               </div>
@@ -79,7 +85,7 @@
                     {{ rec.lab_code }} / {{ rec.location_code || 'Unassigned' }} · Lot: {{ rec.lot_number || '—' }} · Balance: {{ Number(rec.current_quantity) }} {{ rec.unit }} · Status: {{ rec.status }} · Logs: {{ rec.usage_count }} · Ledger: {{ rec.ledger_count }}
                   </template>
                   <template v-else-if="tab === 'locations'">
-                    Cabinet: {{ rec.cabinet_type_name }} · Room/Cab/Shelf: {{ [rec.room, rec.cabinet, rec.shelf].filter(Boolean).join('/') || '—' }} · Containers: {{ rec.container_count }}
+                    Cabinet: {{ rec.cabinet_type_name }} · Cabinet/Row/Col: {{ [rec.cabinet, rec.row, rec.column].filter(Boolean).join('/') || '—' }} · Containers: {{ rec.container_count }}
                   </template>
                   <template v-else>
                     Email: {{ rec.email || '—' }} · Phone: {{ rec.phone || '—' }} · Containers: {{ rec.container_count }}
@@ -117,6 +123,10 @@ const sortOptions = [
   { label: 'Match Reason', value: 'reason' },
   { label: 'Cluster Size', value: 'size' }
 ]
+
+function matchBadgeColor(t) {
+  return { exact: 'negative', cas: 'deep-orange', variant: 'warning', fuzzy: 'secondary' }[t] || 'primary'
+}
 
 const sortedClusters = computed(() => {
   const list = [...(data.value[tab.value] || [])]

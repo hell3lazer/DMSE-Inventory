@@ -80,9 +80,10 @@ def test_equipment_asset_and_checkout_workflow():
     }, format='json').status_code == 403
 
     asset_resp = auth_client(to_a).post('/api/equipment-assets/', {
-        'item': spec.id, 'asset_tag': 'EQ-001', 'serial_number': 'SN-998', 'lab': lab_a.id
+        'item': spec.id, 'serial_number': 'SN-998', 'lab': lab_a.id
     }, format='json')
     assert asset_resp.status_code == 201
+    assert asset_resp.data['asset_tag'].startswith('DMSE-EQ-')
     asset_id = asset_resp.data['id']
 
     # Student requests checkout

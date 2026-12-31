@@ -63,13 +63,24 @@ def allocate_next_container_code(prefix: str = 'DMSE-CH', *, reserved: set[str] 
 class StorageGroup(models.Model):
     """Chemical storage compatibility group (e.g., Flammables, Acids, Bases, Oxidizers)."""
 
-    code = models.CharField(max_length=32, unique=True)
+    code = models.CharField(max_length=32, unique=True, blank=True)
     name = models.CharField(max_length=100, unique=True)
     description = models.TextField(blank=True, default='')
     history = HistoricalRecords()
 
     class Meta:
         ordering = ['name']
+
+    def save(self, *args, **kwargs):
+        if not self.code:
+            base = ''.join(ch for ch in (self.name or '').upper() if ch.isalnum())[:6] or 'GRP'
+            candidate = base
+            idx = 1
+            while StorageGroup.objects.filter(code__iexact=candidate).exclude(pk=self.pk).exists():
+                candidate = f'{base[:4]}{idx:02d}'
+                idx += 1
+            self.code = candidate
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return f'{self.code} - {self.name}'

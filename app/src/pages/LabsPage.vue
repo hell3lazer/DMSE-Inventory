@@ -1,16 +1,14 @@
 <template>
-  <q-page class="q-pa-md">
-    <div class="dmse-page-header">
-      <div>
-        <div class="text-h5 dmse-section-heading">Labs, Cabinets & Storage Hierarchy</div>
-        <div class="text-caption q-mt-xs" style="color: var(--muted)">
-          Add, edit, and delete department laboratories, cabinet types, storage locations/units, compatibility rules, and suppliers.
-        </div>
-      </div>
-      <div class="row q-gutter-sm items-center">
-        <q-input v-model="search" dense outlined clearable placeholder="Search..." style="min-width: 180px">
-          <template v-slot:prepend><q-icon name="search" /></template>
-        </q-input>
+  <q-page class="dmse-flights-shell">
+    <FlightsFilterConsole
+      title="Labs, Cabinets & Storage Hierarchy"
+      subtitle="Manage department laboratories, cabinet/row/column locations, cabinet types, compatibility rules, and suppliers."
+      v-model:search="search"
+      placeholder="Search labs, location codes, cabinet / row / column, cabinet types, or suppliers…"
+      :has-active-filters="Boolean(search)"
+      @clear-filters="search = ''"
+    >
+      <template v-slot:actions>
         <q-btn v-if="auth.isSysAdmin && tab === 'labs'" class="dmse-gradient-btn" icon="add" label="Add Lab" @click="openLabDialog()" />
         <q-btn v-if="auth.canAdjustOrImport && tab === 'locations'" class="dmse-gradient-btn" icon="add_location" label="Add Location" @click="openLocDialog()" />
         <q-btn v-if="auth.canManageCatalogue && tab === 'cabinets'" class="dmse-gradient-btn" icon="add" label="Add Cabinet Type" @click="openCabDialog()" />
@@ -19,8 +17,8 @@
           <q-btn v-if="auth.canManageCatalogue" color="secondary" icon="rule" label="Rule" @click="openRuleDialog()" />
           <q-btn v-if="auth.canAdjustOrImport" outline color="primary" icon="local_shipping" label="Supplier" @click="openSupplierDialog()" />
         </template>
-      </div>
-    </div>
+      </template>
+    </FlightsFilterConsole>
 
     <q-tabs v-model="tab" dense align="left" active-color="accent" indicator-color="accent" class="q-mb-md" no-caps>
       <q-tab name="labs" icon="meeting_room" :label="`Labs (${labs.length})`" />
@@ -228,7 +226,7 @@
       </q-card>
     </q-dialog>
 
-    <!-- LOCATION DIALOG (with inline + New Cabinet Type button) -->
+    <!-- LOCATION DIALOG (with InlineCreateSelect for Lab & Cabinet Type) -->
     <q-dialog v-model="locDialog">
       <q-card class="dmse-card" style="width: 100%; max-width: 480px">
         <q-card-section class="text-h6 text-weight-bold">{{ locForm.id ? 'Edit Location / Unit' : 'Create Storage Location / Unit' }}</q-card-section>
@@ -236,28 +234,47 @@
           <div class="dmse-schema-section dmse-schema-section-required">
             <div class="dmse-schema-title dmse-schema-title-required">Required Parameters *</div>
             <div class="q-gutter-y-sm">
-              <q-select v-model="locForm.lab" :options="labs" option-value="id" :option-label="(l) => `${l.code} - ${l.name}`" emit-value map-options outlined dense label="Lab *" />
-              <div class="row q-col-gutter-sm items-center">
-                <div class="col">
-                  <q-select v-model="locForm.cabinet_type" :options="cabinetTypes" option-value="id" option-label="name" emit-value map-options outlined dense label="Cabinet Type *" />
-                </div>
-                <div class="col-auto" v-if="auth.canManageCatalogue">
-                  <q-btn outline dense color="primary" icon="add" label="New Type" @click="openCabDialog()" />
-                </div>
-              </div>
-              <div class="row q-col-gutter-sm">
-                <q-input v-model="locForm.code" outlined dense label="Location Code *" class="col-5" />
-                <q-input v-model="locForm.name" outlined dense label="Location Name *" class="col-7" />
-              </div>
+              <InlineCreateSelect
+                v-model="locForm.lab"
+                entity="lab"
+                :options="labs"
+                option-value="id"
+                :option-label="(l) => `${l.code} - ${l.name}`"
+                label="Lab *"
+                @created="(l) => labs.push(l)"
+              />
+              <InlineCreateSelect
+                v-model="locForm.cabinet_type"
+                entity="cabinet_type"
+                :options="cabinetTypes"
+                option-value="id"
+                option-label="name"
+                label="Cabinet Type *"
+                @created="(c) => cabinetTypes.push(c)"
+              />
+              <q-input v-model="locForm.name" outlined dense label="Location Name *" />
+            </div>
+          </div>
+          <div class="dmse-schema-section dmse-schema-section-auto">
+            <div class="dmse-schema-title dmse-schema-title-auto">Location Code</div>
+            <q-input
+              v-if="auth.isSysAdmin"
+              v-model="locForm.code"
+              outlined dense
+              label="Location Code (SysAdmin override — auto-generated if blank)"
+            />
+            <div v-else class="dmse-auto-badge">
+              <q-icon name="auto_awesome" size="16px" color="primary" />
+              {{ locForm.id ? `Current Code: ${locForm.code} (override restricted to SysAdmin)` : 'Location code auto-assigned by system' }}
             </div>
           </div>
           <div class="dmse-schema-section dmse-schema-section-optional">
-            <div class="dmse-schema-title dmse-schema-title-optional">Optional Details</div>
+            <div class="dmse-schema-title dmse-schema-title-optional">Cabinet / Row / Column</div>
             <div class="q-gutter-y-sm">
               <div class="row q-col-gutter-sm">
-                <q-input v-model="locForm.room" outlined dense label="Room" class="col-4" />
-                <q-input v-model="locForm.cabinet" outlined dense label="Cabinet / Unit" class="col-4" />
-                <q-input v-model="locForm.shelf" outlined dense label="Shelf" class="col-4" />
+                <q-input v-model="locForm.cabinet" outlined dense label="Cabinet" class="col-4" />
+                <q-input v-model="locForm.row" outlined dense label="Row" class="col-4" />
+                <q-input v-model="locForm.column" outlined dense label="Column" class="col-4" />
               </div>
               <q-input v-model="locForm.notes" outlined dense label="Notes" />
               <q-toggle v-model="locForm.is_active" label="Active" color="positive" />
@@ -278,9 +295,14 @@
         <q-card-section>
           <div class="dmse-schema-section dmse-schema-section-required">
             <div class="dmse-schema-title dmse-schema-title-required">Required Parameters *</div>
-            <div class="q-gutter-y-sm">
-              <q-input v-model="cabForm.code" outlined dense label="Code (e.g. FLAM, ACID, FRIDGE) *" />
-              <q-input v-model="cabForm.name" outlined dense label="Name *" />
+            <q-input v-model="cabForm.name" outlined dense label="Name *" />
+          </div>
+          <div class="dmse-schema-section dmse-schema-section-auto">
+            <div class="dmse-schema-title dmse-schema-title-auto">Code</div>
+            <q-input v-if="auth.isSysAdmin" v-model="cabForm.code" outlined dense label="Code (SysAdmin override — auto-generated if blank)" />
+            <div v-else class="dmse-auto-badge">
+              <q-icon name="auto_awesome" size="16px" color="primary" />
+              {{ cabForm.id ? `Current Code: ${cabForm.code} (override restricted to SysAdmin)` : 'Code auto-assigned by system' }}
             </div>
           </div>
           <div class="dmse-schema-section dmse-schema-section-optional">
@@ -305,9 +327,14 @@
         <q-card-section>
           <div class="dmse-schema-section dmse-schema-section-required">
             <div class="dmse-schema-title dmse-schema-title-required">Required Parameters *</div>
-            <div class="q-gutter-y-sm">
-              <q-input v-model="groupForm.code" outlined dense label="Code *" />
-              <q-input v-model="groupForm.name" outlined dense label="Name *" />
+            <q-input v-model="groupForm.name" outlined dense label="Name *" />
+          </div>
+          <div class="dmse-schema-section dmse-schema-section-auto">
+            <div class="dmse-schema-title dmse-schema-title-auto">Code</div>
+            <q-input v-if="auth.isSysAdmin" v-model="groupForm.code" outlined dense label="Code (SysAdmin override — auto-generated if blank)" />
+            <div v-else class="dmse-auto-badge">
+              <q-icon name="auto_awesome" size="16px" color="primary" />
+              {{ groupForm.id ? `Current Code: ${groupForm.code} (override restricted to SysAdmin)` : 'Code auto-assigned by system' }}
             </div>
           </div>
           <div class="dmse-schema-section dmse-schema-section-optional">
@@ -330,8 +357,24 @@
           <div class="dmse-schema-section dmse-schema-section-required">
             <div class="dmse-schema-title dmse-schema-title-required">Required Parameters *</div>
             <div class="q-gutter-y-sm">
-              <q-select v-model="ruleForm.storage_group" :options="storageGroups" option-value="id" option-label="name" emit-value map-options outlined dense label="Storage Group *" />
-              <q-select v-model="ruleForm.cabinet_type" :options="cabinetTypes" option-value="id" option-label="name" emit-value map-options outlined dense label="Cabinet Type *" />
+              <InlineCreateSelect
+                v-model="ruleForm.storage_group"
+                entity="storage_group"
+                :options="storageGroups"
+                option-value="id"
+                option-label="name"
+                label="Storage Group *"
+                @created="(g) => storageGroups.push(g)"
+              />
+              <InlineCreateSelect
+                v-model="ruleForm.cabinet_type"
+                entity="cabinet_type"
+                :options="cabinetTypes"
+                option-value="id"
+                option-label="name"
+                label="Cabinet Type *"
+                @created="(c) => cabinetTypes.push(c)"
+              />
               <q-select v-model="ruleForm.rule_mode" :options="['allowed', 'warn', 'block']" outlined dense label="Rule Mode *" />
             </div>
           </div>
@@ -357,8 +400,12 @@
             <q-input v-model="supplierForm.name" outlined dense label="Supplier Name *" />
           </div>
           <div class="dmse-schema-section dmse-schema-section-auto">
-            <div class="dmse-schema-title dmse-schema-title-auto">Auto-Generated (Optional Override)</div>
-            <q-input v-model="supplierForm.code" outlined dense label="Code (auto-generated if blank)" />
+            <div class="dmse-schema-title dmse-schema-title-auto">Supplier Code</div>
+            <q-input v-if="auth.isSysAdmin" v-model="supplierForm.code" outlined dense label="Code (SysAdmin override — auto-generated if blank)" />
+            <div v-else class="dmse-auto-badge">
+              <q-icon name="auto_awesome" size="16px" color="primary" />
+              {{ supplierForm.id ? `Current Code: ${supplierForm.code} (override restricted to SysAdmin)` : 'Supplier code auto-assigned by system' }}
+            </div>
           </div>
           <div class="dmse-schema-section dmse-schema-section-optional">
             <div class="dmse-schema-title dmse-schema-title-optional">Optional Details</div>
@@ -394,6 +441,8 @@ import { computed, onMounted, ref } from 'vue'
 import { useQuasar } from 'quasar'
 import api, { extractErrorMessage, fetchAllPages } from '../services/api'
 import { useAuthStore } from '../stores/auth'
+import FlightsFilterConsole from '../components/FlightsFilterConsole.vue'
+import InlineCreateSelect from '../components/InlineCreateSelect.vue'
 import BulkDeleteDialog from '../components/BulkDeleteDialog.vue'
 import VisualizerSortBar from '../components/VisualizerSortBar.vue'
 
@@ -466,7 +515,7 @@ const locationColumns = [
   { name: 'code', label: 'Code', field: 'code', align: 'left', sortable: true },
   { name: 'name', label: 'Storage Location / Unit', field: 'name', align: 'left', sortable: true },
   { name: 'cabinet_type_name', label: 'Cabinet Type', field: 'cabinet_type_name', align: 'left', sortable: true },
-  { name: 'spot', label: 'Room / Cabinet / Shelf', field: (r) => [r.room, r.cabinet, r.shelf].filter(Boolean).join(' / ') || '—', align: 'left', sortable: true },
+  { name: 'spot', label: 'Cabinet / Row / Column', field: (r) => [r.cabinet, r.row, r.column].filter(Boolean).join(' / ') || '—', align: 'left', sortable: true },
   { name: 'is_active', label: 'Status', field: 'is_active', align: 'center', sortable: true },
   { name: 'actions', label: 'Actions', align: 'center' }
 ]
@@ -504,7 +553,7 @@ const filteredLabs = computed(() => {
 })
 const filteredLocations = computed(() => {
   const q = (search.value || '').toLowerCase()
-  return q ? locations.value.filter((l) => [l.lab_code, l.code, l.name, l.cabinet_type_name, l.room, l.cabinet].some((v) => String(v || '').toLowerCase().includes(q))) : locations.value
+  return q ? locations.value.filter((l) => [l.lab_code, l.code, l.name, l.cabinet_type_name, l.cabinet, l.row, l.column].some((v) => String(v || '').toLowerCase().includes(q))) : locations.value
 })
 const filteredCabinets = computed(() => {
   const q = (search.value || '').toLowerCase()
@@ -514,7 +563,7 @@ const filteredCabinets = computed(() => {
 const labDialog = ref(false)
 const labForm = ref({ id: null, code: '', name: '', building: '', floor: '', room: '', incharge_name: '', incharge_email: '', incharge_phone: '', description: '', is_active: true })
 const locDialog = ref(false)
-const locForm = ref({ id: null, lab: null, cabinet_type: null, code: '', name: '', room: '', cabinet: '', shelf: '', notes: '', is_active: true })
+const locForm = ref({ id: null, lab: null, cabinet_type: null, code: '', name: '', cabinet: '', row: '', column: '', notes: '', is_active: true })
 const cabDialog = ref(false)
 const cabForm = ref({ id: null, code: '', name: '', description: '', is_active: true })
 const groupDialog = ref(false)
@@ -546,7 +595,7 @@ function openLabDialog(row = null) {
   labDialog.value = true
 }
 function openLocDialog(row = null) {
-  locForm.value = row ? { ...row } : { id: null, lab: labs.value[0]?.id || null, cabinet_type: cabinetTypes.value[0]?.id || null, code: '', name: '', room: '', cabinet: '', shelf: '', notes: '', is_active: true }
+  locForm.value = row ? { ...row } : { id: null, lab: labs.value[0]?.id || null, cabinet_type: cabinetTypes.value[0]?.id || null, code: '', name: '', cabinet: '', row: '', column: '', notes: '', is_active: true }
   locDialog.value = true
 }
 function openCabDialog(row = null) {
@@ -577,8 +626,10 @@ async function saveLab() {
 }
 async function saveLocation() {
   try {
-    if (locForm.value.id) await api.patch(`/locations/${locForm.value.id}/`, locForm.value)
-    else await api.post('/locations/', locForm.value)
+    const payload = { ...locForm.value }
+    if (!auth.isSysAdmin) delete payload.code
+    if (locForm.value.id) await api.patch(`/locations/${locForm.value.id}/`, payload)
+    else await api.post('/locations/', payload)
     locDialog.value = false
     $q.notify({ type: 'positive', message: 'Location saved.' })
     loadAll()
@@ -586,12 +637,14 @@ async function saveLocation() {
 }
 async function saveCabinetType() {
   try {
+    const payload = { ...cabForm.value }
+    if (!auth.isSysAdmin) delete payload.code
     let saved
     if (cabForm.value.id) {
-      const { data } = await api.patch(`/cabinet-types/${cabForm.value.id}/`, cabForm.value)
+      const { data } = await api.patch(`/cabinet-types/${cabForm.value.id}/`, payload)
       saved = data
     } else {
-      const { data } = await api.post('/cabinet-types/', cabForm.value)
+      const { data } = await api.post('/cabinet-types/', payload)
       saved = data
     }
     cabDialog.value = false
@@ -602,8 +655,10 @@ async function saveCabinetType() {
 }
 async function saveGroup() {
   try {
-    if (groupForm.value.id) await api.patch(`/storage-groups/${groupForm.value.id}/`, groupForm.value)
-    else await api.post('/storage-groups/', groupForm.value)
+    const payload = { ...groupForm.value }
+    if (!auth.isSysAdmin) delete payload.code
+    if (groupForm.value.id) await api.patch(`/storage-groups/${groupForm.value.id}/`, payload)
+    else await api.post('/storage-groups/', payload)
     groupDialog.value = false
     $q.notify({ type: 'positive', message: 'Storage group saved.' })
     loadAll()
@@ -620,8 +675,10 @@ async function saveRule() {
 }
 async function saveSupplier() {
   try {
-    if (supplierForm.value.id) await api.patch(`/suppliers/${supplierForm.value.id}/`, supplierForm.value)
-    else await api.post('/suppliers/', supplierForm.value)
+    const payload = { ...supplierForm.value }
+    if (!auth.isSysAdmin) delete payload.code
+    if (supplierForm.value.id) await api.patch(`/suppliers/${supplierForm.value.id}/`, payload)
+    else await api.post('/suppliers/', payload)
     supplierDialog.value = false
     $q.notify({ type: 'positive', message: 'Supplier saved.' })
     loadAll()

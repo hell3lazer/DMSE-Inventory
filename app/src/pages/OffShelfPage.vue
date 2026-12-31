@@ -1,16 +1,21 @@
 <template>
-  <q-page class="q-pa-md">
-    <div class="dmse-page-header">
-      <div>
-        <div class="text-h5 text-weight-bold">Off-Shelf & Out-of-Lab Tracker</div>
-        <div class="text-caption text-grey-6">
-          Live whereabouts of chemical bottles currently removed from their home storage shelf.
-        </div>
-      </div>
-      <div class="row q-gutter-sm items-center">
+  <q-page class="dmse-flights-shell">
+    <FlightsFilterConsole
+      title="Off-Shelf & Out-of-Lab Tracker"
+      subtitle="Live whereabouts of chemical bottles currently removed from their home storage shelf."
+      v-model:search="search"
+      placeholder="Search bottle code, chemical name, destination room, or holder…"
+      :has-active-filters="Boolean(search || filterMode !== 'checked_out')"
+      @clear-filters="search = ''; filterMode = 'checked_out'; loadCheckouts()"
+    >
+      <template v-slot:actions>
+        <q-btn class="dmse-gradient-btn" icon="qr_code_scanner" label="Scan to Remove / Return" to="/scan" />
+      </template>
+      <template v-slot:filters>
         <q-btn-toggle
           v-model="filterMode"
           no-caps
+          rounded
           unelevated
           toggle-color="primary"
           color="grey-2"
@@ -23,13 +28,13 @@
           ]"
           @update:model-value="loadCheckouts"
         />
+        <q-space />
         <VisualizerSortBar :options="sortOptions" v-model:sort-by="pagination.sortBy" v-model:descending="pagination.descending" />
-        <q-btn color="primary" icon="qr_code_scanner" label="Scan to Remove / Return" to="/scan" />
-      </div>
-    </div>
+      </template>
+    </FlightsFilterConsole>
 
     <q-table
-      :rows="rows"
+      :rows="filteredRows"
       :columns="columns"
       row-key="id"
       :loading="loading"
@@ -99,18 +104,29 @@
 </template>
 
 <script setup>
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useQuasar } from 'quasar'
 import api, { extractErrorMessage } from '../services/api'
 import { useAuthStore } from '../stores/auth'
+import FlightsFilterConsole from '../components/FlightsFilterConsole.vue'
 import VisualizerSortBar from '../components/VisualizerSortBar.vue'
 
 const auth = useAuthStore()
 const $q = useQuasar()
 
 const rows = ref([])
+const search = ref('')
 const loading = ref(false)
 const filterMode = ref('checked_out')
+
+const filteredRows = computed(() => {
+  const q = (search.value || '').trim().toLowerCase()
+  if (!q) return rows.value
+  return rows.value.filter((r) =>
+    [r.container_code, r.item_name, r.home_lab_code, r.user_full_name, r.username, r.destination_room, r.keeping_spot]
+      .some((v) => String(v || '').toLowerCase().includes(q))
+  )
+})
 const pagination = ref({ sortBy: 'expected_return_at', descending: false, rowsPerPage: 20 })
 const sortOptions = [
   { label: 'Expected Return', value: 'expected_return_at' },

@@ -6,15 +6,17 @@
 
         <router-link :to="auth.defaultLandingRoute" class="row items-center no-wrap q-ml-sm q-mr-md" style="text-decoration: none; color: inherit">
           <img src="/dmse-logo.png" alt="DMSE" class="dmse-logo-img q-mr-sm lt-lg" />
-          <div class="text-subtitle1 text-weight-bold ellipsis">{{ routeTitle }}</div>
+          <div class="text-subtitle1 text-weight-bold ellipsis gt-xs">{{ routeTitle }}</div>
         </router-link>
 
-        <q-chip v-if="auth.isGuest" dense square class="dmse-guest-badge gt-xs">
+        <div class="col q-px-sm flex flex-center">
+          <GlobalQuickSearch />
+        </div>
+
+        <q-chip v-if="auth.isGuest" dense square class="dmse-guest-badge gt-sm q-mr-sm">
           <q-icon name="visibility" size="14px" class="q-mr-xs" />
           Guest · Read-Only
         </q-chip>
-
-        <q-space />
 
         <q-btn
           unelevated
@@ -222,6 +224,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useQuasar } from 'quasar'
 import { useAuthStore } from '../stores/auth'
+import GlobalQuickSearch from '../components/GlobalQuickSearch.vue'
 
 const auth = useAuthStore()
 const route = useRoute()

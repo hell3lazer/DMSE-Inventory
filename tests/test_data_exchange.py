@@ -45,8 +45,8 @@ def test_data_exchange_entities_template_and_combined_roundtrip(sa_client):
     ws_labs.append(['DX-LAB', 'Data Exchange Lab', 'Block C', '1', 'C101', 'Test lab', 'Dr. A', 'a@uom.lk', '011', 'true'])
 
     ws_loc = imp_wb.create_sheet('Locations')
-    ws_loc.append(['lab_code', 'location_code', 'location_name', 'cabinet_type_code', 'cabinet_type_name', 'room', 'cabinet', 'shelf', 'notes', 'is_active'])
-    ws_loc.append(['DX-LAB', 'DX-F1', 'Flam Cab', 'FLAM', 'Flammables', 'C101', 'F1', 'S1', '', 'true'])
+    ws_loc.append(['lab_code', 'location_code', 'location_name', 'cabinet_type_code', 'cabinet_type_name', 'cabinet', 'row', 'column', 'notes', 'is_active'])
+    ws_loc.append(['DX-LAB', 'DX-F1', 'Flam Cab', 'FLAM', 'Flammables', 'F1', '1', '2', '', 'true'])
 
     ws_sr = imp_wb.create_sheet('Storage Rules')
     ws_sr.append(['storage_group_code', 'storage_group_name', 'cabinet_type_code', 'cabinet_type_name', 'rule_mode', 'note'])

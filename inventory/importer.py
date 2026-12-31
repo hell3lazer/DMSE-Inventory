@@ -625,6 +625,22 @@ def import_inventory_file(
             'notes': str(r.get('notes') or '').strip(),
         })
 
+        # Non-blocking fuzzy/near-match chemical duplicate check for new containers
+        if action == 'create' and item_name:
+            from .duplicates import find_potential_chemical_duplicates
+            exact_exists = Item.objects.filter(name__iexact=item_name, item_type=Item.TYPE_CHEMICAL).exists()
+            if not exact_exists:
+                near = find_potential_chemical_duplicates(item_name, cas_clean)
+                if near:
+                    top = near[0]
+                    warnings.append({
+                        'row': row_num,
+                        'warning': (
+                            f'Potential duplicate chemical ({top["match_type"]} {int(round(top["similarity"]*100))}%): '
+                            f'"{item_name}" is similar to existing "{top["name"]}" ({top["sku"]}).'
+                        ),
+                    })
+
     # Compute exact preview codes for auto-generated rows so preview mirrors real distinct sequential codes
     reserved_preview_codes: set[str] = {
         p['container_code'] for p in parsed_rows if p['container_code'] and not p['existing_container']

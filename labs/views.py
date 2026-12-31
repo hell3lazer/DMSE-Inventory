@@ -92,7 +92,7 @@ class LocationViewSet(viewsets.ModelViewSet):
         CanManageLocationPermission,
     ]
     filterset_fields = ['lab', 'cabinet_type', 'is_active']
-    search_fields = ['code', 'name', 'room', 'cabinet', 'shelf']
+    search_fields = ['code', 'name', 'cabinet', 'row', 'column']
 
     def perform_update(self, serializer):
         new_lab = serializer.validated_data.get('lab', serializer.instance.lab)

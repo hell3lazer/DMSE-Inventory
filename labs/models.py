@@ -30,7 +30,7 @@ class Lab(models.Model):
 class CabinetType(models.Model):
     """Storage cabinet/environment classification used for compatibility rules."""
 
-    code = models.CharField(max_length=32, unique=True)
+    code = models.CharField(max_length=32, unique=True, blank=True)
     name = models.CharField(max_length=100, unique=True)
     description = models.TextField(blank=True, default='')
     is_active = models.BooleanField(default=True)
@@ -42,12 +42,23 @@ class CabinetType(models.Model):
     class Meta:
         ordering = ['name']
 
+    def save(self, *args, **kwargs):
+        if not self.code:
+            base = ''.join(ch for ch in (self.name or '').upper() if ch.isalnum())[:6] or 'CAB'
+            candidate = base
+            idx = 1
+            while CabinetType.objects.filter(code__iexact=candidate).exclude(pk=self.pk).exists():
+                candidate = f'{base[:4]}{idx:02d}'
+                idx += 1
+            self.code = candidate
+        super().save(*args, **kwargs)
+
     def __str__(self):
         return self.name
 
 
 class Location(models.Model):
-    """Specific shelf/cabinet/fridge storage location inside a lab."""
+    """Specific cabinet/row/column storage location inside a lab."""
 
     lab = models.ForeignKey(Lab, on_delete=models.CASCADE, related_name='locations')
     cabinet_type = models.ForeignKey(
@@ -55,11 +66,11 @@ class Location(models.Model):
         on_delete=models.PROTECT,
         related_name='locations',
     )
-    code = models.CharField(max_length=64)
+    code = models.CharField(max_length=64, blank=True)
     name = models.CharField(max_length=150)
-    room = models.CharField(max_length=64, blank=True, default='')
     cabinet = models.CharField(max_length=64, blank=True, default='')
-    shelf = models.CharField(max_length=64, blank=True, default='')
+    row = models.CharField(max_length=64, blank=True, default='')
+    column = models.CharField(max_length=64, blank=True, default='')
     notes = models.TextField(blank=True, default='')
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -72,6 +83,18 @@ class Location(models.Model):
         constraints = [
             models.UniqueConstraint(fields=['lab', 'code'], name='unique_lab_location_code'),
         ]
+
+    def save(self, *args, **kwargs):
+        if not self.code:
+            lab_prefix = (self.lab.code if self.lab_id else 'LAB').upper()
+            idx = 1
+            while True:
+                candidate = f'{lab_prefix}-LOC-{idx:03d}'
+                if not Location.objects.filter(lab_id=self.lab_id, code__iexact=candidate).exclude(pk=self.pk).exists():
+                    self.code = candidate
+                    break
+                idx += 1
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return f'{self.lab.code} / {self.name}'
